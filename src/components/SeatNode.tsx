@@ -1,0 +1,709 @@
+import { useEffect, useLayoutEffect, useRef, useState, type RefCallback } from 'react';
+import { BellRing, X } from 'lucide-react';
+import { isEmojiOnlyMessage } from '../shared/chatUtils';
+import {
+  resolvePlayerAvatarProfile,
+  type ResolvedPlayerAvatarProfile,
+} from '../shared/playerProfile';
+import type { Card, ChatMessage, ClientPlayerView } from '../shared/types';
+import type { AvatarImpactEvent } from '../utils/avatarImpactFx';
+import { AvatarAchievementShowcase } from './AchievementBadge';
+import { AvatarImpactBubbleCanvas } from './AvatarImpactBubbleCanvas';
+import { ChipStackVisual2D } from './ChipStack2D';
+import { PlayerAvatar } from './PlayerAvatar';
+import { PlayingCard } from './PlayingCard';
+
+export interface SeatNudgeFx {
+  id: string;
+  message: string;
+}
+
+interface SeatNodeProps {
+  player: ClientPlayerView;
+  isSelf: boolean;
+  isTurn: boolean;
+  isDealer: boolean;
+  isSmallBlind: boolean;
+  isBigBlind: boolean;
+  isWinner: boolean;
+  winAmount?: number;
+  highlightedCards: Card[];
+  secondsRemaining: number | null;
+  turnTimeoutSec?: number;
+  chatBubble?: ChatMessage | null;
+  impactFx?: AvatarImpactEvent | null;
+  nudgeFx?: SeatNudgeFx | null;
+  isNewlyJoined?: boolean;
+  compact?: boolean;
+  collapsed?: boolean;
+  projectedNameplateRef?: RefCallback<HTMLDivElement>;
+  canRemoveBot?: boolean;
+  syncedProfile?: ResolvedPlayerAvatarProfile | null;
+  onRemoveBot?: (botId: string) => void;
+  onNudgePlayer?: (playerId: string) => void;
+  onInspectPlayer?: (playerId: string) => void;
+  onOpenAchievements?: () => void;
+}
+
+function isCardInSet(card: Card, set: Card[]): boolean {
+  return set.some((c) => c.rank === card.rank && c.suit === card.suit);
+}
+
+export function SeatNode({
+  player,
+  isSelf,
+  isTurn,
+  isDealer,
+  isSmallBlind,
+  isBigBlind,
+  isWinner,
+  winAmount,
+  highlightedCards,
+  secondsRemaining,
+  turnTimeoutSec = 30,
+  chatBubble = null,
+  impactFx = null,
+  nudgeFx = null,
+  isNewlyJoined = false,
+  compact = false,
+  collapsed = false,
+  projectedNameplateRef,
+  canRemoveBot = false,
+  syncedProfile = null,
+  onRemoveBot,
+  onNudgePlayer,
+  onInspectPlayer,
+  onOpenAchievements,
+}: SeatNodeProps) {
+  const resolved = syncedProfile ?? resolvePlayerAvatarProfile(player, []);
+  const clickTimerRef = useRef<number | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const [avatarHoverPulse, setAvatarHoverPulse] = useState(0);
+
+  const triggerAvatarRipple = () => {
+    if (impactFx) {
+      setAvatarHoverPulse((n) => n + 1);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (clickTimerRef.current !== null) {
+        window.clearTimeout(clickTimerRef.current);
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const details = detailsRef.current;
+    const seat = details?.parentElement;
+    if (!details || !seat || seat.closest('.projected-seat')) return;
+
+    const position = () => {
+      const rect = seat.getBoundingClientRect();
+      details.style.setProperty('--seat-screen-x', `${rect.left + rect.width / 2}px`);
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(seat);
+    window.addEventListener('resize', position);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+    };
+  }, [collapsed, detailsOpen, nudgeFx]);
+
+  const handleOpponentAvatarClick = () => {
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null;
+      onInspectPlayer?.(player.id);
+    }, 220);
+  };
+
+  const handleOpponentAvatarDoubleClick = () => {
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    onNudgePlayer?.(player.id);
+  };
+
+  const isFolded = player.inHand && player.folded && !isWinner;
+  const dimmed = player.folded || !player.inHand;
+  const hasHiddenCards = player.inHand && !player.folded && player.cardCount > 0 &&
+    !player.holeCards?.length;
+  const hasTimedTurn = turnTimeoutSec > 0 && secondsRemaining !== null;
+  const turnPct =
+    isTurn && hasTimedTurn
+      ? Math.max(0, Math.min(100, (secondsRemaining / turnTimeoutSec) * 100))
+      : 0;
+
+  const bubble = chatBubble && <SeatChatBubble key={chatBubble.id} message={chatBubble} />;
+  const turnLabel = isTurn && (
+    <span className="seat-turn-label" data-testid={`seat-turn-${player.id}`}>
+      <span aria-hidden="true">◆</span> {isSelf ? '轮到你' : '行动中'}
+    </span>
+  );
+
+  if (isSelf) {
+    return (
+      <div
+        data-testid={`seat-${player.id}`}
+        className={`relative flex items-end justify-center gap-3 sm:gap-4 ${
+          impactFx ? 'z-50' : ''
+        } ${isNewlyJoined && !projectedNameplateRef ? 'animate-seat-enter' : ''}`}
+      >
+        {/* Crisp 2D Hero Hole Cards (refined proportion complementing the 3D table) */}
+        <div
+          data-seat-cards={player.id}
+          className="flex items-center gap-1.5"
+        >
+          {player.holeCards && player.holeCards.length > 0 ? (
+            player.holeCards.map((card, idx) => (
+              <PlayingCard
+                key={`${card.suit}-${card.rank}-${idx}`}
+                card={card}
+                size="md"
+                dimmed={player.folded && !player.revealed}
+                highlighted={
+                  highlightedCards.length > 0 && isCardInSet(card, highlightedCards)
+                }
+              />
+            ))
+          ) : (
+            <div className="flex h-[68px] sm:h-[90px] items-center rounded border border-dashed border-white/[0.1] bg-[#0B0E10]/74 px-4 text-xs text-[#7D8782]">
+              等待发牌
+            </div>
+          )}
+        </div>
+
+        {/* Sleek Self Nameplate */}
+        <div
+          ref={projectedNameplateRef}
+          data-seat-anchor={player.id}
+          data-folded={isFolded ? 'true' : undefined}
+          className={`${projectedNameplateRef ? "projected-seat" : "relative"} overflow-visible min-w-[156px] min-[360px]:min-w-[188px] sm:min-w-[238px] rounded-md px-3 py-2.5 backdrop-blur-md transition-all ${
+            impactFx ? 'z-50' : ''
+          } ${
+            isWinner
+              ? 'border border-[#D4A853]/85 bg-[#121613]/92 animate-chip-impact'
+              : isTurn
+              ? 'seat-nameplate-turn border-2 border-[#FFD478] bg-[#231D10]/98'
+              : isFolded
+              ? 'border border-dashed border-[#EF4444]/35 bg-[#090A0C]/72'
+              : 'border border-white/[0.08] bg-[#0B0E10]/86'
+          } ${dimmed && !isWinner && !isFolded ? 'opacity-70' : ''}`}
+        >
+          {nudgeFx && (
+            <div
+              key={nudgeFx.id}
+              role="status"
+              data-testid={`nudge-bubble-${player.id}`}
+              className="pointer-events-none absolute -top-9 left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded border border-[#D4A853]/55 bg-[#12100C]/98 px-2.5 py-1 text-[11px] font-medium text-[#EED9A5] shadow-lg animate-chip-impact flex items-center gap-1.5"
+            >
+              <BellRing className="h-3 w-3 text-[#D4A853]" aria-hidden="true" />
+              <span>{nudgeFx.message}</span>
+            </div>
+          )}
+
+          {turnLabel}
+          {bubble}
+
+          {(isDealer || isSmallBlind || isBigBlind) && (
+            <div className="absolute -top-2.5 right-2.5 z-20 flex items-center gap-1">
+              {isDealer && (
+                <span
+                  title="庄位 / 按钮位 (Dealer / Button)"
+                  data-testid={`badge-dealer-${player.id}`}
+                  className="inline-flex h-5 items-center gap-1 rounded-full border border-[#D4A853]/75 bg-[#1B160C]/95 px-2 text-[10px] font-semibold tracking-tight text-[#F2DFAA] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
+                >
+                  <span className="font-mono-num font-bold text-[#E8C56E]">D</span>
+                  <span>庄位</span>
+                </span>
+              )}
+              {isSmallBlind && (
+                <span
+                  title="小盲位 (Small Blind)"
+                  data-testid={`badge-sb-${player.id}`}
+                  className="inline-flex h-5 items-center gap-1 rounded-full border border-[#7BA6B8]/55 bg-[#0D1A21]/95 px-2 text-[10px] font-semibold tracking-tight text-[#C7E0EB] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
+                >
+                  <span className="font-mono-num font-bold text-[#95C7DC]">SB</span>
+                  <span>小盲</span>
+                </span>
+              )}
+              {isBigBlind && (
+                <span
+                  title="大盲位 (Big Blind)"
+                  data-testid={`badge-bb-${player.id}`}
+                  className="inline-flex h-5 items-center gap-1 rounded-full border border-[#C98574]/55 bg-[#221110]/95 px-2 text-[10px] font-semibold tracking-tight text-[#F0D3C8] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
+                >
+                  <span className="font-mono-num font-bold text-[#E8CF96]">BB</span>
+                  <span>大盲</span>
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center gap-3">
+            {/* Self Avatar: Clean portrait with zero overlapping corner clutter */}
+            <div className="relative shrink-0 overflow-visible">
+              <AvatarImpactBubbleCanvas
+                event={impactFx}
+                playerId={player.id}
+                placement="self"
+                interactiveNonce={avatarHoverPulse}
+              />
+              <button
+                type="button"
+                onMouseEnter={triggerAvatarRipple}
+                onClick={() => {
+                  triggerAvatarRipple();
+                  if (onInspectPlayer) onInspectPlayer(player.id);
+                  else onOpenAchievements?.();
+                }}
+                data-testid={`profile-avatar-${player.id}`}
+                title="单击查看我的档案与成就"
+                aria-label={`查看 ${player.name} 的档案与成就`}
+                className="group relative flex rounded-full focus-visible:outline-2 focus-visible:outline-[#D4A853] active:scale-95 transition-transform cursor-pointer"
+              >
+                {nudgeFx && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -inset-1 rounded-full border-2 border-[#D4A853] animate-nudge-pulse"
+                  />
+                )}
+                <PlayerAvatar
+                  avatar={resolved.avatar}
+                  name={player.name}
+                  size="lg"
+                  rankTier={resolved.rankTier}
+                  showRankAura={!isFolded}
+                  className={`group-hover:border-[#E8CF96] transition-all ${
+                    isFolded ? 'grayscale brightness-60 opacity-65' : ''
+                  }`}
+                />
+              </button>
+              {isFolded && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-1.5 left-1/2 z-30 -translate-x-1/2 rounded-full border border-[#EF4444]/55 bg-[#241012]/95 px-2 py-[1px] font-mono-num text-[9px] font-bold tracking-wider text-[#FCA5A5] shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
+                >
+                  FOLD
+                </span>
+              )}
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`truncate text-xs sm:text-sm font-semibold max-w-[120px] sm:max-w-[152px] ${
+                      isFolded ? 'line-through text-[#6E7772]' : 'text-[#F3F1EC]'
+                    }`}
+                  >
+                    {player.name}
+                  </span>
+                  {resolved.equippedAchievement && (
+                    <AvatarAchievementShowcase
+                      equippedAchievement={resolved.equippedAchievement}
+                      achievementDates={resolved.achievementDates}
+                      size="xs"
+                      tooltipPlacement="top"
+                      onOpenAchievements={() =>
+                        onInspectPlayer ? onInspectPlayer(player.id) : onOpenAchievements?.()
+                      }
+                      className="shrink-0"
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <span
+                  className={`font-mono-num text-sm sm:text-base font-bold ${
+                    isFolded ? 'text-[#7C847F]' : 'text-[#E8CF96]'
+                  }`}
+                >
+                  {player.chips.toLocaleString()}
+                </span>
+                {isFolded ? null : isTurn && hasTimedTurn ? (
+                  <span className="inline-flex items-center gap-1.5 font-mono-num text-xs font-semibold">
+                    {player.currentBet > 0 && (
+                      <span className="text-[11px] font-normal text-[#9AA5A0]">
+                        注 {player.currentBet}
+                      </span>
+                    )}
+                    <span
+                      className={
+                        secondsRemaining <= 5 ? 'text-[#F87171]' : 'text-[#E8CF96]'
+                      }
+                    >
+                      行动 {secondsRemaining}s
+                    </span>
+                  </span>
+                ) : isTurn ? (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E8CF96]">
+                    {player.currentBet > 0 && (
+                      <span className="font-mono-num text-[11px] font-normal text-[#9AA5A0]">
+                        注 {player.currentBet}
+                      </span>
+                    )}
+                    <span>行动中</span>
+                  </span>
+                ) : isWinner && winAmount ? (
+                  <span className="font-mono-num text-xs font-semibold text-[#8CC9AA]">
+                    +{winAmount}
+                  </span>
+                ) : player.currentBet > 0 ? (
+                  <span className="inline-flex items-center gap-1 font-mono-num text-[11px] text-[#9AA5A0]">
+                    <span className="md:hidden">
+                      <ChipStackVisual2D amount={player.currentBet} maxLayers={4} />
+                    </span>
+                    <span>下注 {player.currentBet}</span>
+                  </span>
+                ) : player.lastActionLabel ? (
+                  <span className="text-[11px] text-[#9AA5A0]">{player.lastActionLabel}</span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          {isTurn && hasTimedTurn && (
+            <div className="mt-1.5 h-[3px] w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div
+                className={`h-full transition-[width] duration-250 ease-linear ${
+                  secondsRemaining <= 5 ? 'bg-[#EF4444]' : 'bg-[#D4A853]'
+                }`}
+                style={{ width: `${turnPct}%` }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Opponent Plate positioned in upper perimeter
+  const expanded = !collapsed || detailsOpen || Boolean(nudgeFx);
+  return (
+    <div
+      data-testid={`seat-${player.id}`}
+      className={`relative flex flex-col items-center gap-1 transition-opacity duration-200 ${collapsed ? "compact-seat" : ""} ${isTurn ? "seat-is-turn" : ""} ${
+        impactFx ? 'z-50' : ''
+      } ${!player.connected && !player.isBot ? 'opacity-60' : ''} ${
+        isNewlyJoined ? 'animate-seat-enter' : ''
+      }`}
+    >
+      {collapsed && (
+        <button
+          type="button"
+          className={`compact-seat-button ${isTurn ? 'seat-nameplate-turn' : ''}`}
+          aria-expanded={expanded}
+          aria-label={`${player.name} · 注 ${player.currentBet} · 筹码 ${player.chips}`}
+          onClick={() => setDetailsOpen((open) => !open)}
+        >
+          <PlayerAvatar avatar={resolved.avatar} name={player.name} size="xs" />
+          {hasHiddenCards && <span className="compact-seat-card-back" aria-hidden="true" />}
+          <span className="compact-seat-name">{player.name}</span>
+          <span className="compact-seat-bet">注 {player.currentBet.toLocaleString()}</span>
+          {isTurn && (
+            <>
+              {turnLabel}
+              <span className="compact-seat-bet">{player.chips.toLocaleString()}</span>
+              {hasTimedTurn && <span className="compact-seat-timer">{secondsRemaining}s</span>}
+            </>
+          )}
+        </button>
+      )}
+      {expanded && (
+        <div
+          ref={collapsed ? detailsRef : undefined}
+          data-seat-anchor={player.id}
+          data-folded={isFolded ? 'true' : undefined}
+          className={`${collapsed ? "compact-seat-details" : "relative"} overflow-visible ${impactFx ? 'z-50' : ''} ${
+            compact ? 'min-w-[152px] sm:min-w-[172px]' : 'min-w-[168px] sm:min-w-[206px]'
+          } rounded-md px-2.5 py-2 backdrop-blur-md transition-all ${
+            isWinner
+              ? 'border border-[#D4A853]/85 bg-[#121613]/92 animate-chip-impact'
+              : isTurn
+              ? 'seat-nameplate-turn border-2 border-[#FFD478] bg-[#231D10]/98'
+              : isFolded
+              ? 'border border-dashed border-[#EF4444]/35 bg-[#090A0C]/68'
+              : 'border border-white/[0.08] bg-[#0B0E10]/84'
+          } ${dimmed && !collapsed && !isWinner && !isFolded ? 'opacity-65' : ''}`}
+        >
+          {!collapsed && turnLabel}
+          {nudgeFx && (
+            <div
+              key={nudgeFx.id}
+              role="status"
+              data-testid={`nudge-bubble-${player.id}`}
+              className="pointer-events-none absolute top-full left-1/2 z-40 mt-1.5 -translate-x-1/2 whitespace-nowrap rounded border border-[#D4A853]/55 bg-[#12100C]/98 px-2.5 py-0.5 text-[11px] font-medium text-[#EED9A5] shadow-lg animate-chip-impact flex items-center gap-1.5"
+            >
+              <BellRing className="h-3 w-3 text-[#D4A853]" aria-hidden="true" />
+              <span>{nudgeFx.message}</span>
+            </div>
+          )}
+
+          {(isDealer || isSmallBlind || isBigBlind) && (
+            <div className="absolute -top-2.5 right-2 z-20 flex items-center gap-1">
+              {isDealer && (
+                <span
+                  title="庄位 / 按钮位 (Dealer / Button)"
+                  data-testid={`badge-dealer-${player.id}`}
+                  className="inline-flex h-[19px] items-center gap-0.5 rounded-full border border-[#D4A853]/75 bg-[#1B160C]/95 px-2 text-[9.5px] font-semibold tracking-tight text-[#F2DFAA] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
+                >
+                  <span className="font-mono-num font-bold text-[#E8C56E]">D</span>
+                  <span>庄位</span>
+                </span>
+              )}
+              {isSmallBlind && (
+                <span
+                  title="小盲位 (Small Blind)"
+                  data-testid={`badge-sb-${player.id}`}
+                  className="inline-flex h-[19px] items-center gap-0.5 rounded-full border border-[#7BA6B8]/55 bg-[#0D1A21]/95 px-2 text-[9.5px] font-semibold tracking-tight text-[#C7E0EB] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
+                >
+                  <span className="font-mono-num font-bold text-[#95C7DC]">SB</span>
+                  <span>小盲</span>
+                </span>
+              )}
+              {isBigBlind && (
+                <span
+                  title="大盲位 (Big Blind)"
+                  data-testid={`badge-bb-${player.id}`}
+                  className="inline-flex h-[19px] items-center gap-0.5 rounded-full border border-[#C98574]/55 bg-[#221110]/95 px-2 text-[9.5px] font-semibold tracking-tight text-[#F0D3C8] shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
+                >
+                  <span className="font-mono-num font-bold text-[#E8CF96]">BB</span>
+                  <span>大盲</span>
+                </span>
+              )}
+            </div>
+          )}
+
+          {canRemoveBot && player.isBot && onRemoveBot && (
+            <button
+              type="button"
+              onClick={() => onRemoveBot(player.id)}
+              aria-label={`移除机器人 ${player.name}`}
+              className="absolute -top-2 -left-2 flex h-5 w-5 items-center justify-center rounded-full border border-white/15 bg-[#14181A] text-[#9AA6A1] hover:text-white transition-colors"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+
+          <div className="flex items-center gap-2.5">
+            {/* Opponent Avatar: Clean portrait with zero overlapping corner clutter */}
+            <div className="relative shrink-0 overflow-visible">
+              <AvatarImpactBubbleCanvas
+                event={impactFx}
+                playerId={player.id}
+                placement="opponent"
+                interactiveNonce={avatarHoverPulse}
+              />
+              <button
+                type="button"
+                onMouseEnter={triggerAvatarRipple}
+                onClick={() => {
+                  triggerAvatarRipple();
+                  handleOpponentAvatarClick();
+                }}
+                onDoubleClick={handleOpponentAvatarDoubleClick}
+                data-testid={`nudge-avatar-${player.id}`}
+                title={`单击查看 ${player.name} 的档案与成就 · 双击提醒`}
+                aria-label={`单击查看 ${player.name} 档案与成就，双击提醒`}
+                className="group relative flex rounded-full focus-visible:outline-2 focus-visible:outline-[#D4A853] active:scale-95 transition-transform cursor-pointer"
+              >
+                {nudgeFx && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -inset-1 rounded-full border-2 border-[#D4A853] animate-nudge-pulse"
+                  />
+                )}
+                <PlayerAvatar
+                  avatar={resolved.avatar}
+                  name={player.name}
+                  size="sm"
+                  rankTier={resolved.rankTier}
+                  showRankAura={!isFolded}
+                  className={`group-hover:border-[#E8CF96] transition-all ${
+                    isFolded ? 'grayscale brightness-60 opacity-60' : ''
+                  }`}
+                />
+              </button>
+
+              {isFolded && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-1.5 left-1/2 z-30 -translate-x-1/2 rounded-full border border-[#EF4444]/55 bg-[#241012]/95 px-1.5 py-[0.5px] font-mono-num text-[8px] font-bold tracking-wider text-[#FCA5A5] shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
+                >
+                  FOLD
+                </span>
+              )}
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`truncate text-xs font-semibold max-w-[78px] sm:max-w-[98px] ${
+                      isFolded ? 'line-through text-[#6E7772]' : 'text-[#F3F1EC]'
+                    }`}
+                  >
+                    {player.name}
+                  </span>
+                  {resolved.equippedAchievement && (
+                    <AvatarAchievementShowcase
+                      equippedAchievement={resolved.equippedAchievement}
+                      achievementDates={resolved.achievementDates}
+                      size="xs"
+                      tooltipPlacement="bottom"
+                      onOpenAchievements={() => onInspectPlayer?.(player.id)}
+                      className="shrink-0"
+                    />
+                  )}
+                  {player.isBot && (
+                    <span className="shrink-0 text-[10px] font-normal text-[#7B8580]">
+                      陪练
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-1 flex items-center justify-between gap-1.5">
+                <span
+                  className={`font-mono-num text-xs font-bold ${
+                    isFolded ? 'text-[#7C847F]' : 'text-[#E8CF96]'
+                  }`}
+                >
+                  {player.chips.toLocaleString()}
+                </span>
+
+                {isFolded ? null : isTurn && secondsRemaining !== null ? (
+                  <span className="inline-flex items-center gap-1 font-mono-num text-[11px] font-semibold">
+                    {player.currentBet > 0 && (
+                      <span className="font-normal text-[#9AA5A0]">注 {player.currentBet}</span>
+                    )}
+                    <span
+                      className={
+                        secondsRemaining <= 5 ? 'text-[#F87171]' : 'text-[#E8CF96]'
+                      }
+                    >
+                      {secondsRemaining}s
+                    </span>
+                  </span>
+                ) : isWinner && winAmount ? (
+                  <span className="font-mono-num text-[11px] font-semibold text-[#8CC9AA]">
+                    +{winAmount}
+                  </span>
+                ) : player.currentBet > 0 ? (
+                  <span className="inline-flex items-center gap-1 font-mono-num text-[11px] text-[#9AA5A0]">
+                    <span className="md:hidden">
+                      <ChipStackVisual2D amount={player.currentBet} maxLayers={4} />
+                    </span>
+                    <span>注 {player.currentBet}</span>
+                  </span>
+                ) : player.lastActionLabel ? (
+                  <span className="text-[11px] text-[#9AA5A0] whitespace-nowrap">
+                    {player.lastActionLabel}
+                  </span>
+                ) : !player.connected && !player.isBot ? (
+                  <span className="text-[11px] text-[#E07A7A]">离线</span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          {isTurn && hasTimedTurn && (
+            <div className="mt-1.5 h-[3px] w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div
+                className={`h-full transition-[width] duration-250 ease-linear ${
+                  secondsRemaining <= 5 ? 'bg-[#EF4444]' : 'bg-[#D4A853]'
+                }`}
+                style={{ width: `${turnPct}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+      {bubble}
+
+      {/* Showdown / All-in / Manually Revealed Opponent Cards + Hand Category */}
+      {player.holeCards && player.holeCards.length > 0 ? (
+        <div className="seat-opponent-cards flex flex-col items-center gap-1 animate-deal">
+          <div className="seat-opponent-card-pair flex items-center gap-1">
+            {player.holeCards.map((card, idx) => (
+              <PlayingCard
+                key={`${card.suit}-${card.rank}-${idx}`}
+                card={card}
+                size="sm"
+                dimmed={player.folded && !player.revealed}
+                highlighted={
+                  highlightedCards.length > 0 && isCardInSet(card, highlightedCards)
+                }
+              />
+            ))}
+          </div>
+          {player.handEvaluation?.categoryName && (
+            <span
+              data-testid={`opponent-hand-cat-${player.id}`}
+              className={`rounded bg-[#0A0D0F]/90 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide ${
+                isWinner ? 'text-[#F3DFAC]' : 'text-[#A5B0AA]'
+              }`}
+            >
+              {player.handEvaluation.categoryName}
+            </span>
+          )}
+        </div>
+      ) : !collapsed && hasHiddenCards ? (
+        <div className="md:hidden flex items-center gap-0.5" aria-hidden="true">
+          <div className="h-6 w-4 rounded-[3px] border border-[#D4A853]/50 bg-[#12382A]" />
+          <div className="h-6 w-4 rounded-[3px] border border-[#D4A853]/50 bg-[#12382A]" />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SeatChatBubble({ message }: { message: ChatMessage }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const isEmote = isEmojiOnlyMessage(message.text);
+
+  useLayoutEffect(() => {
+    const bubble = ref.current;
+    const seat = bubble?.parentElement;
+    if (!bubble || !seat || seat.closest('.projected-seat')) return;
+
+    const position = () => {
+      const rect = seat.getBoundingClientRect();
+      bubble.style.setProperty('--seat-screen-x', `${rect.left + rect.width / 2}px`);
+      bubble.classList.toggle('seat-chat-below', rect.top < bubble.offsetHeight + 58);
+    };
+
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(seat);
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, { passive: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position);
+    };
+  }, []);
+
+  return (
+    <div
+      ref={ref}
+      role="status"
+      data-testid={`chat-bubble-${message.playerId}`}
+      className={`seat-chat ${isEmote ? 'seat-chat-emoji' : ''}`}
+    >
+      <span>{message.text}</span>
+    </div>
+  );
+}
