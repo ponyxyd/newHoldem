@@ -126,6 +126,25 @@ export const CURATED_QUICK_PHRASES = [
   '干杯 🥂',
 ] as const;
 
+export const QUICK_CHAT_VOICE_LINES = [
+  { id: 'dog-luck', text: '狗运，我的评价。 🐶' },
+  { id: 'nao-di', text: '闹滴麻麻。 🤯' },
+  { id: 'dealer', text: '你给荷官了？ 🤨' },
+  { id: 'dont-rush', text: '别急。 ✋' },
+  { id: 'var', text: '这么磨蹭，VAR介入了？ 📺' },
+  { id: 'champion', text: '你什么冠军？ 👑' },
+  { id: 'hurry-up', text: '快点吧阿姨，磨磨蹭蹭的。 ⏳' },
+  { id: 'next-game', text: '点了，下一把。 🏳️' },
+  { id: 'apprentice', text: '收徒。 😎' },
+  { id: 'long-run', text: '长期来看我是赚的。 📈' },
+  { id: 'disagree', text: '我不认可。 🙅' },
+] as const;
+
+export function getQuickChatVoiceId(message: Pick<ChatMessage, 'text' | 'isBot'>): string | undefined {
+  if (message.isBot) return undefined;
+  return QUICK_CHAT_VOICE_LINES.find((line) => line.text === message.text)?.id;
+}
+
 export const CHAT_EMOJIS: readonly string[] = EMOJI_CATEGORIES.flatMap(
   (category) => [...category.emojis]
 );

@@ -15,6 +15,7 @@ RUN npm config set registry "${NPM_REGISTRY}" && npm install --no-audit --no-fun
 COPY index.html tsconfig.json vite.config.ts server.ts ./
 COPY src ./src
 COPY server ./server
+COPY public ./public
 
 ARG VITE_SERVER_URL=""
 ENV VITE_SERVER_URL=${VITE_SERVER_URL}

@@ -20,7 +20,11 @@ import {
   type EquippedAchievementPref,
 } from "./shared/achievements";
 import { sanitizeAvatar } from "./shared/avatarUtils";
-import { appendChatHistory, MAX_CHAT_HISTORY } from "./shared/chatUtils";
+import {
+  appendChatHistory,
+  getQuickChatVoiceId,
+  MAX_CHAT_HISTORY,
+} from "./shared/chatUtils";
 import type {
   BotChatStatus,
   ChatMessage,
@@ -40,6 +44,8 @@ const SERVER_BASE_URL = (
 )
   .trim()
   .replace(/\/+$/, "");
+
+const QUICK_CHAT_VOICE_REVISION = 2;
 
 function getApiUrl(path: string): string {
   return SERVER_BASE_URL ? `${SERVER_BASE_URL}${path}` : path;
@@ -243,13 +249,13 @@ export default function App() {
   useEffect(() => {
     const unlockAudio = () => {
       soundFx.notifyUserInteraction();
-      window.removeEventListener("pointerdown", unlockAudio);
+      window.removeEventListener("click", unlockAudio);
       window.removeEventListener("keydown", unlockAudio);
     };
-    window.addEventListener("pointerdown", unlockAudio, { passive: true });
+    window.addEventListener("click", unlockAudio, { passive: true });
     window.addEventListener("keydown", unlockAudio, { passive: true });
     return () => {
-      window.removeEventListener("pointerdown", unlockAudio);
+      window.removeEventListener("click", unlockAudio);
       window.removeEventListener("keydown", unlockAudio);
     };
   }, []);
@@ -404,6 +410,12 @@ export default function App() {
           setChatMessages((prev) =>
             appendChatHistory(prev, msg.message, MAX_CHAT_HISTORY),
           );
+          const voiceId = getQuickChatVoiceId(msg.message);
+          if (voiceId && msg.message.roomId === joinedRoomRef.current?.roomId) {
+            void soundFx.playQuickChatVoice(
+              `${import.meta.env.BASE_URL}chat-voices/${voiceId}.mp3?v=${QUICK_CHAT_VOICE_REVISION}`,
+            );
+          }
         } else if (msg.type === "bot_chat_status") {
           setBotChatStatus(msg.status);
         } else if (msg.type === "player_nudged") {
@@ -447,6 +459,7 @@ export default function App() {
             setUnlockedToast(sortedUnlocked);
           }
         } else if (msg.type === "room_deleted") {
+          soundFx.stopQuickChatVoice();
           joinedRoomRef.current = null;
           setTable(null);
           setChatMessages([]);
@@ -718,6 +731,7 @@ export default function App() {
 
   const handleEnterTable = useCallback(
     (name: string, room: string, avatar: string) => {
+      soundFx.stopQuickChatVoice();
       soundFx.notifyUserInteraction();
       const cleanName = name.trim();
       const cleanRoom = room.trim().toUpperCase() || "CLUB01";
@@ -937,6 +951,7 @@ export default function App() {
       lobbyFadeTimerRef.current = null;
     }
     setLobbyFadingOut(false);
+    soundFx.stopQuickChatVoice();
     joinedRoomRef.current = null;
     sendWs({ type: "leave_room" });
     setTable(null);

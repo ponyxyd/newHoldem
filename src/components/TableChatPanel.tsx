@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MessageCircle, SendHorizontal, Smile, X } from 'lucide-react';
+import { MessageCircle, SendHorizontal, Smile, Volume2, X } from 'lucide-react';
 import {
   CHAT_WHISPER_TTL_MS,
   CURATED_QUICK_PHRASES,
@@ -7,6 +7,7 @@ import {
   isEmojiOnlyMessage,
   MAX_CHAT_LENGTH,
   QUICK_BAR_EMOJIS,
+  QUICK_CHAT_VOICE_LINES,
 } from '../shared/chatUtils';
 import type { ChatMessage } from '../shared/types';
 
@@ -205,10 +206,10 @@ export function TableChatPanel({
           role="dialog"
           aria-label="牌桌闲聊"
           data-testid="table-chat-panel"
-          className="pointer-events-auto animate-chat-drawer flex w-full sm:w-[316px] flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0B0E10]/92 text-[#F3F1EC] backdrop-blur-2xl shadow-[0_22px_54px_rgba(0,0,0,0.74)]"
+          className="pointer-events-auto animate-chat-drawer flex max-h-[calc(100dvh-1.5rem)] w-full flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0B0E10]/92 text-[#F3F1EC] backdrop-blur-2xl shadow-[0_22px_54px_rgba(0,0,0,0.74)] sm:max-h-[calc(100dvh-8.5rem)] sm:w-[316px] 2xl:max-h-[calc(100dvh-2rem)]"
         >
           {/* Minimal Editorial Header */}
-          <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
+          <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
             <h2 className="text-[13px] font-medium tracking-wide text-[#EFECE5]">
               牌桌闲聊
             </h2>
@@ -226,7 +227,7 @@ export function TableChatPanel({
           {/* Airy Message Stream */}
           <div
             data-testid="chat-history-list"
-            className="chat-scroll h-48 md:h-52 overflow-y-auto px-3.5 py-3 space-y-2 text-xs"
+            className="chat-scroll h-48 min-h-0 md:h-52 overflow-y-auto px-3.5 py-3 space-y-2 text-xs"
           >
             {messages.length === 0 ? (
               <div className="flex h-full items-center justify-center text-center text-xs text-[#6F7B75]">
@@ -292,11 +293,11 @@ export function TableChatPanel({
             <div ref={listEndRef} />
           </div>
 
-          {/* Single Unified Reaction Tray (16 curated emojis + 6 quick phrases, zero tabs/modes) */}
+          {/* Unified reaction tray */}
           {trayOpen && (
             <div
               data-testid="chat-reaction-tray"
-              className="border-t border-white/[0.07] bg-[#080A0B]/92 px-3 py-2.5 space-y-2.5"
+              className="chat-scroll max-h-[42dvh] shrink-0 overflow-y-auto overscroll-contain border-t border-white/[0.07] bg-[#080A0B]/92 px-3 py-2.5 space-y-2.5"
             >
               <div className="grid grid-cols-8 gap-0.5" aria-label="快捷表情">
                 {CURATED_TABLE_EMOJIS.map((emoji) => (
@@ -324,13 +325,32 @@ export function TableChatPanel({
                   </button>
                 ))}
               </div>
+
+              <div role="group" aria-labelledby="chat-voice-lines-heading" className="border-t border-white/[0.06] pt-2.5">
+                <h3 id="chat-voice-lines-heading" className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#E5C989]">
+                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  语音语录
+                </h3>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {QUICK_CHAT_VOICE_LINES.map(({ id, text }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => handlePhraseClick(text)}
+                      className="touch-manipulation min-h-8 rounded-md bg-white/[0.04] px-2 py-1.5 text-[11px] leading-snug text-[#DEDAD0] hover:bg-[#D4A853]/16 hover:text-[#FAF2DC] active:scale-[0.98] transition-colors"
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
           {/* Clean Single-Row Composer */}
           <form
             onSubmit={handleSubmit}
-            className="border-t border-white/[0.06] bg-[#090B0D]/75 p-2"
+            className="shrink-0 border-t border-white/[0.06] bg-[#090B0D]/75 p-2"
           >
             <div className="flex items-center gap-1 rounded-full border border-white/[0.09] bg-[#060809]/92 px-1.5 py-1 focus-within:border-[#D4A853]/50 transition-colors">
               <button

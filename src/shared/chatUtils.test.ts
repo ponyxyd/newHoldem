@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { statSync } from 'node:fs';
 import {
   appendChatHistory,
   CHAT_BUBBLE_TTL_MS,
@@ -7,8 +8,10 @@ import {
   computeChatBubbleOffset,
   EMOJI_CATEGORIES,
   getActiveBubbleMap,
+  getQuickChatVoiceId,
   isEmojiOnlyMessage,
   MAX_CHAT_LENGTH,
+  QUICK_CHAT_VOICE_LINES,
   sanitizeChatText,
 } from './chatUtils';
 import type { ChatMessage } from './types';
@@ -42,6 +45,19 @@ test('emoji catalog provides rich categorized expressions without duplicates', (
   assert.ok(EMOJI_CATEGORIES.length >= 4);
   assert.ok(CHAT_EMOJIS.length >= 60);
   assert.equal(new Set(CHAT_EMOJIS).size, CHAT_EMOJIS.length);
+});
+
+test('voiced presets survive chat sanitization and resolve to bundled clips', () => {
+  assert.equal(QUICK_CHAT_VOICE_LINES.length, 11);
+  for (const { id, text } of QUICK_CHAT_VOICE_LINES) {
+    assert.equal(sanitizeChatText(text), text);
+    assert.equal(getQuickChatVoiceId({ text }), id);
+    assert.equal(getQuickChatVoiceId({ text, isBot: true }), undefined);
+    const clip = new URL(`../../public/chat-voices/${id}.mp3`, import.meta.url);
+    assert.ok(statSync(clip).size > 0, `Empty clip: ${id}`);
+  }
+  assert.equal(getQuickChatVoiceId({ text: '你什么冠军？ 👑' }), 'champion');
+  assert.equal(getQuickChatVoiceId({ text: '普通聊天 😎' }), undefined);
 });
 
 test('appendChatHistory is idempotent and caps history at maxItems', () => {

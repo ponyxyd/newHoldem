@@ -373,6 +373,9 @@ class SoundFx {
   private sfxGain: GainNode | null = null;
   private bgmGain: GainNode | null = null;
   private bgmFilter: BiquadFilterNode | null = null;
+  private quickChatBuffers = new Map<string, Promise<AudioBuffer>>();
+  private quickChatSource: AudioBufferSourceNode | null = null;
+  private quickChatRequest = 0;
 
   private muted = safeReadStorage('velvet_sfx_muted') === '1';
   private bgmEnabled = safeReadStorage('velvet_bgm_enabled') !== '0';
@@ -430,7 +433,7 @@ class SoundFx {
   }
 
   /**
-   * Called after first pointer/keydown interaction so Jazz Lounge BGM fades in cleanly
+   * Called after first click/keydown interaction so Jazz Lounge BGM fades in cleanly
    * without triggering browser autoplay restrictions.
    */
   public notifyUserInteraction(): void {
@@ -445,6 +448,7 @@ class SoundFx {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) this.stopQuickChatVoice();
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.setItem('velvet_sfx_muted', muted ? '1' : '0');
@@ -462,6 +466,50 @@ class SoundFx {
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public async playQuickChatVoice(url: string): Promise<void> {
+    if (!this.userInteracted) return;
+    const ctx = this.ensureSfxContext();
+    const output = this.sfxGain;
+    if (!ctx || !output) return;
+
+    const request = ++this.quickChatRequest;
+    let loading = this.quickChatBuffers.get(url);
+    if (!loading) {
+      loading = fetch(url).then(async (response) => {
+        if (!response.ok) throw new Error(`Voice clip unavailable (${response.status})`);
+        return ctx.decodeAudioData(await response.arrayBuffer());
+      });
+      this.quickChatBuffers.set(url, loading);
+    }
+
+    let buffer: AudioBuffer;
+    try {
+      buffer = await loading;
+    } catch {
+      if (this.quickChatBuffers.get(url) === loading) this.quickChatBuffers.delete(url);
+      return;
+    }
+
+    // Newer clips, muting, and leaving the table supersede pending playback.
+    if (request !== this.quickChatRequest || ctx.state !== 'running') return;
+    this.quickChatSource?.stop();
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(output);
+    source.onended = () => {
+      source.disconnect();
+      if (this.quickChatSource === source) this.quickChatSource = null;
+    };
+    this.quickChatSource = source;
+    source.start();
+  }
+
+  public stopQuickChatVoice(): void {
+    this.quickChatRequest++;
+    this.quickChatSource?.stop();
+    this.quickChatSource = null;
   }
 
   public setBgmEnabled(enabled: boolean): void {
