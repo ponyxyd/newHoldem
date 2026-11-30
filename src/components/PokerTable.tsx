@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import {
   Bookmark,
+  RotateCw,
   Check,
   Copy,
   Eye,
@@ -30,17 +31,18 @@ import {
 } from '../shared/playerProfile';
 import { resolveNextHandStarter } from '../shared/pokerEngine';
 import { resolveTableHotkeyAction } from '../shared/tableHotkeys';
-import { getHandOverviewStats, PHASE_STAGE_LABELS } from '../shared/tableOverview';
+import { getHandOverviewStats } from '../shared/tableOverview';
 import type {
   BotChatStatus,
   ChatMessage,
-  ClientPlayerView,
   ClientTableView,
   LeaderboardEntry,
   ManualBlindTarget,
   PlayerAction,
   PlayerNudgeEvent,
 } from '../shared/types';
+import { getCompactFeltPosition, getSeatLayout } from '../shared/seatLayout';
+import './PokerTableLayout.css';
 import type { AvatarImpactEvent, ImpactBubbleKind } from '../utils/avatarImpactFx';
 import { ActionDock } from './ActionDock';
 import { BlindSettingsModal, type BotChatConfigRequest } from './BlindSettingsModal';
@@ -48,12 +50,14 @@ import { ChipStackVisual2D } from './ChipStack2D';
 import { type SessionReviewFetchResult, HandReviewModal } from './HandReviewModal';
 import { PlayerProfileModal } from './PlayerProfileModal';
 import { PlayingCard } from './PlayingCard';
-import type { CameraPreset, SeatElements } from './PokerScene3D';
+import type { CameraPreset } from './PokerScene3D';
 import { type SeatNudgeFx, SeatNode } from './SeatNode';
 import { type AnalyticsTab, TableAnalyticsDrawer } from './TableAnalyticsDrawer';
 import { TableChatPanel } from './TableChatPanel';
 
 interface PokerTableProps {
+  scene: ReactNode;
+  seatLayerRef: RefObject<HTMLDivElement | null>;
   table: ClientTableView;
   myPlayerId: string;
   leaderboard: LeaderboardEntry[];
@@ -69,7 +73,6 @@ interface PokerTableProps {
   muted: boolean;
   bgmEnabled: boolean;
   isDesktop?: boolean;
-  seatElements?: SeatElements;
   externalModalOpen?: boolean;
   isReconnecting?: boolean;
   cameraPreset: CameraPreset;
@@ -99,7 +102,6 @@ interface PokerTableProps {
   ) => Promise<{ ok: boolean; error?: string; status?: BotChatStatus }>;
 }
 
-const PHASE_LABELS = PHASE_STAGE_LABELS;
 
 function inferImpactKind(label: string): ImpactBubbleKind {
   if (label.includes('全下')) return 'allin';
@@ -118,6 +120,8 @@ function getImpactTtlMs(kind: ImpactBubbleKind): number {
 }
 
 export function PokerTable({
+  scene,
+  seatLayerRef,
   table,
   myPlayerId,
   leaderboard,
@@ -128,7 +132,6 @@ export function PokerTable({
   muted,
   bgmEnabled,
   isDesktop = true,
-  seatElements,
   externalModalOpen = false,
   isReconnecting = false,
   cameraPreset,
@@ -166,7 +169,7 @@ export function PokerTable({
     tab: AnalyticsTab;
     nonce: number;
   } | null>(null);
-  const [lastSeenCount, setLastSeenCount] = useState(0);
+  const [lastReadMessage, setLastReadMessage] = useState<string | null>(null);
 
   const [impactFxMap, setImpactFxMap] = useState<Record<string, AvatarImpactEvent>>({});
   const [nudgeFxMap, setNudgeFxMap] = useState<Record<string, SeatNudgeFx>>({});
@@ -428,9 +431,9 @@ export function PokerTable({
 
   useEffect(() => {
     if (chatOpen) {
-      setLastSeenCount(chatMessages.length);
+      setLastReadMessage(chatMessages.at(-1)?.id ?? null);
     }
-  }, [chatOpen, chatMessages.length]);
+  }, [chatOpen, chatMessages]);
 
   useEffect(() => {
     setChatNow(Date.now());
@@ -460,19 +463,12 @@ export function PokerTable({
     [chatMessages, chatNow]
   );
 
-  const unreadCount = chatOpen ? 0 : Math.max(0, chatMessages.length - lastSeenCount);
+  const lastReadIndex = chatMessages.findIndex(message => message.id === lastReadMessage);
+  const unreadCount = chatOpen ? 0 : chatMessages.length - lastReadIndex - 1;
 
-  const { selfPlayer, opponents } = useMemo(() => {
-    const idx = table.players.findIndex((p) => p.id === myPlayerId);
-    if (idx === -1) {
-      return { selfPlayer: null, opponents: table.players };
-    }
-    const ordered: ClientPlayerView[] = [];
-    for (let i = 0; i < table.players.length; i++) {
-      ordered.push(table.players[(idx + i) % table.players.length]);
-    }
-    return { selfPlayer: ordered[0], opponents: ordered.slice(1) };
-  }, [table.players, myPlayerId]);
+  const seatLayout = useMemo(() => getSeatLayout(table.players, myPlayerId), [table.players, myPlayerId]);
+  const selfPlayer = table.players.find((player) => player.id === myPlayerId);
+  const overview = getHandOverviewStats(table);
 
   const winnerMap = useMemo(() => {
     return new Map(table.winners.map((w) => [w.playerId, w]));
@@ -614,38 +610,7 @@ export function PokerTable({
     }
   };
 
-  const compactOpponents = opponents.length >= 4;
-  const useSideSeats = opponents.length >= 3 && opponents.length <= 10;
-  const upperCount = useSideSeats ? Math.ceil((opponents.length - 2) / 2) : Math.ceil(opponents.length / 2);
-  const upperSeats = useSideSeats ? opponents.slice(1, upperCount + 1) : opponents.slice(0, upperCount);
-  const lowerSeats = useSideSeats
-    ? opponents.slice(upperCount + 2).reverse()
-    : opponents.slice(upperCount).reverse();
-
-  const projectedRefs = useRef(new Map<string, (element: HTMLDivElement | null) => void>());
-  const getProjectedRef = (id: string) => {
-    const existing = projectedRefs.current.get(id);
-    if (existing) return existing;
-    const ref = (element: HTMLDivElement | null) => {
-      const elements = seatElements?.current;
-      if (!elements) return;
-      if (element) {
-        elements.set(id, element);
-      } else {
-        const previous = elements.get(id);
-        if (previous) {
-          previous.style.removeProperty('left');
-          previous.style.removeProperty('top');
-          previous.style.removeProperty('visibility');
-          previous.style.removeProperty('--seat-screen-x');
-        }
-        elements.delete(id);
-        projectedRefs.current.delete(id);
-      }
-    };
-    projectedRefs.current.set(id, ref);
-    return ref;
-  };
+  const denseTable = table.players.length >= 7;
   const usePreviewBlinds = table.phase === 'waiting';
   const displayDealerSeat = usePreviewBlinds
     ? table.previewNextBlinds.dealerSeatIndex
@@ -726,42 +691,8 @@ export function PokerTable({
     return '发牌中…';
   }, [table.allInRunout, table.phase, table.players.length, table.winners, activeTurnPlayer]);
 
-  const renderOpponent = (opp: ClientPlayerView) => {
-    const win = winnerMap.get(opp.id);
-    const oppProfile = resolvePlayerAvatarProfile(opp, leaderboard);
-    return (
-      <div key={opp.id} ref={isDesktop ? getProjectedRef(opp.id) : undefined}
-        className={isDesktop ? "projected-seat pointer-events-auto" : "table-seat-cell min-w-0"}>
-        <SeatNode
-          player={opp}
-          syncedProfile={oppProfile}
-          isSelf={false}
-          isTurn={table.currentTurnPlayerId === opp.id}
-          isDealer={displayDealerSeat === opp.seatIndex}
-          isSmallBlind={displaySbSeat === opp.seatIndex}
-          isBigBlind={displayBbSeat === opp.seatIndex}
-          isWinner={Boolean(win)}
-          winAmount={win?.amount}
-          highlightedCards={highlightedCards}
-          secondsRemaining={getSecondsLeft(opp.id)}
-          turnTimeoutSec={table.turnTimeoutSec}
-          chatBubble={activeBubbles.get(opp.id) ?? null}
-          impactFx={impactFxMap[opp.id] ?? null}
-          nudgeFx={nudgeFxMap[opp.id] ?? null}
-          isNewlyJoined={Boolean(newlyJoinedIds[opp.id])}
-          compact={compactOpponents}
-          collapsed={isDesktop ? opponents.length >= 8 : opponents.length >= 3}
-          canRemoveBot={canRemoveBots}
-          onRemoveBot={onRemoveBot}
-          onNudgePlayer={onNudgePlayer}
-          onInspectPlayer={setInspectedPlayerId}
-        />
-      </div>
-    );
-  };
-
   return (
-    <div className="pointer-events-none relative z-10 flex min-h-dvh flex-col justify-between text-[#F3F1EC]">
+    <div className="poker-screen pointer-events-none relative z-10 flex min-h-dvh flex-col text-[#F3F1EC]">
       {/* Slim Perimeter Top Bar (clean unboxed luxury nav, zero duplicate chat/emoji buttons) */}
       <header className="pointer-events-auto flex items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0A0C0E]/82 backdrop-blur-md px-3 py-2 sm:gap-4 sm:px-6">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -958,176 +889,89 @@ export function PokerTable({
         </nav>
       </header>
 
-      {/* Main Spatial Overlay */}
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between px-3 py-2 sm:px-6 sm:py-3">
-        {/* Top Perimeter: Whisper-Quiet Table Strip + Opponents (spaced clearly so bubbles never overlap pot bar) */}
-        <div className="flex flex-col items-center gap-4 sm:gap-5">
-          {(() => {
-            const overview = getHandOverviewStats(table);
-            return (
-              <section
-                data-testid="hand-overview-panel"
-                aria-label="本局状态"
-                className="pointer-events-auto relative z-30 inline-flex items-center gap-3 sm:gap-4 rounded-full border border-white/[0.08] bg-[#0A0C0E]/82 backdrop-blur-md px-4 py-1 text-xs shadow-[0_6px_20px_rgba(0,0,0,0.45)]"
-              >
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-[11px] text-[#85908B]">底池</span>
-                  <span
-                    data-testid="pot-amount"
-                    className="font-mono-num text-sm font-bold text-[#ECCF8E]"
-                  >
-                    {overview.pot.toLocaleString()}
-                  </span>
-                </div>
-
-                <span aria-hidden="true" className="h-3 w-px bg-white/[0.1]" />
-
-                <div
-                  data-testid="current-phase-label"
-                  className="text-xs font-medium text-[#E5E2D9] whitespace-nowrap"
-                >
-                  {table.allInRunout ? '全下翻牌' : overview.phaseLabel}
-                </div>
-
-                <span aria-hidden="true" className="h-3 w-px bg-white/[0.1]" />
-
-                <div
-                  data-testid="remaining-players"
-                  className="font-mono-num text-xs text-[#A5AFA9] whitespace-nowrap"
-                >
-                  {overview.remainingPlayers < overview.totalPlayers
-                    ? `${overview.remainingPlayers}/${overview.totalPlayers} 人`
-                    : `${overview.remainingPlayers} 人`}
-                </div>
-
-                {table.handNumber > 0 && (
-                  <>
-                    <span aria-hidden="true" className="h-3 w-px bg-white/[0.1]" />
-                    <button
-                      type="button"
-                      data-testid="bookmark-hand-btn"
-                      aria-pressed={isCurrentHandBookmarked}
-                      title={
-                        isCurrentHandBookmarked
-                          ? '取消标记本手（整场复盘时优先展示）'
-                          : '标记本手，打完后置顶复盘'
-                      }
-                      onClick={() => handleToggleBookmarkHand(table.handNumber)}
-                      className={`touch-manipulation inline-flex items-center gap-1 text-[11px] transition-colors whitespace-nowrap cursor-pointer ${
-                        isCurrentHandBookmarked
-                          ? 'font-medium text-[#E4CB96]'
-                          : 'text-[#8C9590] hover:text-[#EFECE4]'
-                      }`}
-                    >
-                      <Bookmark
-                        className={`h-3 w-3 ${
-                          isCurrentHandBookmarked ? 'fill-[#C9A25B] text-[#C9A25B]' : ''
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span>{isCurrentHandBookmarked ? '已标记' : '标记本手'}</span>
-                    </button>
-                  </>
-                )}
-              </section>
-            );
-          })()}
-
-          {opponents.length === 0 && (
-            <p className="rounded border border-white/[0.08] bg-[#0B0D0E]/88 px-4 py-2 text-center text-xs text-[#9BA5A0]">
-              当前牌桌仅你 1 人 · 2 人以上即可开局，可复制邀请或添加陪练
-            </p>
-          )}
-          {isDesktop && <section aria-label="对手座位">{opponents.map(renderOpponent)}</section>}
-        </div>
-
-        {/* Center: Clean 2D Felt Board on Mobile (<768px) or Open 3D Arena on Desktop */}
-        <div className="flex flex-1 flex-col items-center justify-end gap-2 pb-2">
-          {!isDesktop && (
-            <section
-              aria-label="对手座位及公共牌"
-              className="table-2d pointer-events-auto my-auto w-full"
-            >
-              <div className="table-2d-seats">{upperSeats.map(renderOpponent)}</div>
-              <div className="table-2d-middle">
-                {useSideSeats && renderOpponent(opponents[0])}
-                <div
-                  data-testid="mobile-2d-board"
-                  aria-label="移动端 2D 牌桌"
-                  className="table-2d-board min-w-0 flex-1 rounded-xl bg-[#09281e]/55 px-1.5 py-2"
-                >
-                  <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5 mb-3.5">
-                    <div className="flex items-center gap-2.5">
-                      <ChipStackVisual2D amount={Math.max(5, table.pot)} maxLayers={7} />
-                      <div>
-                        <div className="text-[11px] text-[#9BC4B2]">
-                          {table.allInRunout ? 'All-in 自动逐街发牌' : PHASE_LABELS[table.phase]}
-                        </div>
-                        <div className="font-mono-num text-sm font-bold text-[#F5E4B8]">
-                          底池 {table.pot.toLocaleString()}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-right font-mono-num text-[11px] text-[#9BC4B2]">
-                      <div>盲注 {table.smallBlind}/{table.bigBlind}</div>
-                      {(() => {
-                        const activeSb =
-                          table.phase === 'waiting'
-                            ? table.previewNextBlinds.smallBlindSeatIndex
-                            : table.smallBlindSeatIndex;
-                        const activeBb =
-                          table.phase === 'waiting'
-                            ? table.previewNextBlinds.bigBlindSeatIndex
-                            : table.bigBlindSeatIndex;
-                        const sbName = table.players.find((p) => p.seatIndex === activeSb)?.name;
-                        const bbName = table.players.find((p) => p.seatIndex === activeBb)?.name;
-                        if (!sbName && !bbName) {
-                          return table.handNumber > 0 ? <div>第 {table.handNumber} 局</div> : null;
-                        }
-                        return (
-                          <div className="mt-0.5 hidden flex-wrap items-center justify-end gap-1.5 text-[10px] min-[480px]:flex">
-                            {sbName && <span className="text-[#9ED7E6]">小盲 {sbName}</span>}
-                            {bbName && <span className="text-[#F5DA9A]">大盲 {bbName}</span>}
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  </div>
-
-                  <div className="table-2d-cards flex items-center justify-center gap-1">
-                    {Array.from({ length: 5 }).map((_, idx) => {
-                      const card = table.communityCards[idx];
-                      if (!card) {
-                        return (
-                          <div
-                            key={`empty-${idx}`}
-                            className="h-[68px] w-12 rounded-md border border-dashed border-[#D4A853]/25 bg-[#081D15]/55"
-                            aria-hidden="true"
-                          />
-                        );
-                      }
-                      const isHighlighted =
-                        highlightedCards.length > 0 &&
-                        highlightedCards.some(
-                          (hc) => hc.rank === card.rank && hc.suit === card.suit
-                        );
-                      return (
-                        <PlayingCard
-                          key={`${card.suit}-${card.rank}-${idx}`}
-                          card={card}
-                          size="md"
-                          highlighted={isHighlighted}
-                        />
-                      );
-                    })}
-                  </div>
-                </div>
-                {useSideSeats && renderOpponent(opponents[upperCount + 1])}
+      <main className="table-main" data-renderer={isDesktop ? '3d' : '2d'}>
+        <section className="table-hud" data-testid="hand-overview-panel" aria-label="本局状态">
+          <div className="table-hand-summary">
+            <span data-testid="current-phase-label">{table.allInRunout ? '全下翻牌' : overview.phaseLabel}</span>
+            <span className="table-pot">底池 <strong data-testid="pot-amount">{overview.pot.toLocaleString()}</strong></span>
+            <span data-testid="remaining-players">{overview.remainingPlayers < overview.totalPlayers ? `${overview.remainingPlayers}/${overview.totalPlayers}` : overview.totalPlayers} 人</span>
+            {table.handNumber > 0 && (
+              <button type="button" data-testid="bookmark-hand-btn" aria-label={isCurrentHandBookmarked ? '取消标记本手' : '标记本手'}
+                aria-pressed={isCurrentHandBookmarked} title="标记本手" onClick={() => handleToggleBookmarkHand(table.handNumber)}>
+                <Bookmark size={15} fill={isCurrentHandBookmarked ? 'currentColor' : 'none'} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <div className="table-turn-slot" role="status" aria-live="polite" aria-atomic="true">
+            {activeTurnPlayer && !isReconnecting && overview.isActiveHand && !table.allInRunout && (
+              <div data-testid="table-turn-banner" className="table-turn-banner" data-own={activeTurnPlayer.id === myPlayerId}>
+                <RotateCw aria-hidden="true" size={16} />
+                <span className="turn-order-label">顺时针行动</span>
+                <strong>{activeTurnPlayer.id === myPlayerId ? '轮到你行动' : `轮到 ${activeTurnPlayer.name} 行动`}</strong>
               </div>
-              <div className="table-2d-seats">{lowerSeats.map(renderOpponent)}</div>
+            )}
+          </div>
+          <TableChatPanel open={chatOpen} messages={chatMessages} myPlayerId={myPlayerId}
+            unreadCount={unreadCount} nowMs={chatNow} onOpenChange={setChatOpen} onSendChat={onSendChat} />
+        </section>
+
+        <div ref={seatLayerRef} className="table-arena" data-testid="seat-arena" data-mode={isDesktop ? '3d' : '2d'}
+          data-dense={denseTable} data-crowded={table.players.length >= 9}>
+          {scene}
+          {!isDesktop && (
+            <section className="table-felt" data-testid="mobile-2d-board" aria-label="2D 牌桌">
+              <div className="community-hand" aria-label="公共牌">
+                <div className="community-pot"><ChipStackVisual2D amount={table.pot} maxLayers={4} />
+                  <span>底池 <strong>{table.pot.toLocaleString()}</strong></span></div>
+                <div className="community-row">
+                  {Array.from({ length: 5 }, (_, i) => {
+                    const card = table.communityCards[i];
+                    return card ? <PlayingCard key={`${card.suit}-${card.rank}`} card={card} size="sm"
+                      highlighted={highlightedCards.some(hc => hc.rank === card.rank && hc.suit === card.suit)} />
+                      : <span key={i} className="community-empty" aria-hidden="true" />;
+                  })}
+                </div>
+              </div>
             </section>
           )}
+          <section className="table-seats" aria-label="顺时针座位">
+            {seatLayout.map((seat, index) => {
+              const { player } = seat;
+              const compactPosition = denseTable && !isDesktop
+                ? getCompactFeltPosition(index, seatLayout.length)
+                : null;
+              const { xPercent, yPercent } = compactPosition ?? seat;
+              const isSelf = player.id === myPlayerId;
+              const win = winnerMap.get(player.id);
+              const speaking = activeBubbles.get(player.id);
+              const isTurn = activeTurnPlayer?.id === player.id && !table.allInRunout && overview.isActiveHand && !isReconnecting;
+              const side = compactPosition?.side ??
+                (yPercent > 78 ? 'bottom' : yPercent < 22 ? 'top' : xPercent < 50 ? 'left' : 'right');
+              const style = {
+                '--seat-x': `var(--seat-${player.seatIndex}-x, ${xPercent}%)`,
+                '--seat-y': `var(--seat-${player.seatIndex}-y, ${yPercent}%)`,
+              } as CSSProperties;
+              return (
+                <div key={player.id} className="seat-position" data-seat-index={player.seatIndex} data-side={side}
+                  data-upper={yPercent < 36}
+                  data-speaking={Boolean(speaking)} data-acting={isTurn} style={style}>
+                  <SeatNode player={player} syncedProfile={resolvePlayerAvatarProfile(player, leaderboard, isSelf ? selfProfileFallback : undefined)}
+                    isSelf={isSelf} tableMode={isDesktop ? '3d' : '2d'} seatSide={side}
+                    isTurn={isTurn} isDealer={displayDealerSeat === player.seatIndex}
+                    isSmallBlind={displaySbSeat === player.seatIndex} isBigBlind={displayBbSeat === player.seatIndex}
+                    isWinner={Boolean(win)} winAmount={win?.amount} highlightedCards={highlightedCards}
+                    secondsRemaining={getSecondsLeft(player.id)} turnTimeoutSec={table.turnTimeoutSec}
+                    onOpenChat={() => setChatOpen(true)} chatBubble={speaking ?? null} impactFx={impactFxMap[player.id] ?? null} nudgeFx={nudgeFxMap[player.id] ?? null}
+                    isNewlyJoined={Boolean(newlyJoinedIds[player.id])} compact={denseTable}
+                    canRemoveBot={canRemoveBots && !isSelf} onRemoveBot={onRemoveBot} onNudgePlayer={onNudgePlayer}
+                    onInspectPlayer={setInspectedPlayerId} onOpenAchievements={isSelf ? onOpenAchievements : undefined} />
+                </div>
+              );
+            })}
+          </section>
+        </div>
 
+        <div className="table-controls">
           {/* All-in Runout Indicator */}
           {table.allInRunout && (
             <div
@@ -1301,36 +1145,8 @@ export function PokerTable({
         {/* Bottom Zone: Local Player Seat + Action Dock */}
         <section
           aria-label="我的手牌与操作区"
-          className={`pointer-events-auto mx-auto flex w-full max-w-3xl flex-col gap-2 ${isDesktop ? "" : "table-2d-action-zone"}`}
+          className="table-action-area pointer-events-auto mx-auto flex w-full max-w-3xl flex-col gap-2"
         >
-          {selfPlayer && (
-            <SeatNode
-              player={selfPlayer}
-              syncedProfile={resolvePlayerAvatarProfile(
-                selfPlayer,
-                leaderboard,
-                selfProfileFallback
-              )}
-              isSelf
-              projectedNameplateRef={isDesktop ? getProjectedRef(selfPlayer.id) : undefined}
-              isTurn={table.currentTurnPlayerId === selfPlayer.id}
-              isDealer={displayDealerSeat === selfPlayer.seatIndex}
-              isSmallBlind={displaySbSeat === selfPlayer.seatIndex}
-              isBigBlind={displayBbSeat === selfPlayer.seatIndex}
-              isWinner={winnerMap.has(selfPlayer.id)}
-              winAmount={winnerMap.get(selfPlayer.id)?.amount}
-              highlightedCards={highlightedCards}
-              secondsRemaining={getSecondsLeft(selfPlayer.id)}
-              turnTimeoutSec={table.turnTimeoutSec}
-              chatBubble={activeBubbles.get(selfPlayer.id) ?? null}
-              impactFx={impactFxMap[selfPlayer.id] ?? null}
-              nudgeFx={nudgeFxMap[selfPlayer.id] ?? null}
-              isNewlyJoined={Boolean(newlyJoinedIds[selfPlayer.id])}
-              onInspectPlayer={setInspectedPlayerId}
-              onOpenAchievements={onOpenAchievements}
-            />
-          )}
-
           <ActionDock
             available={table.myAvailableActions}
             pot={table.pot}
@@ -1354,16 +1170,6 @@ export function PokerTable({
           />
         </section>
       </main>
-
-      <TableChatPanel
-        open={chatOpen}
-        messages={chatMessages}
-        myPlayerId={myPlayerId}
-        unreadCount={unreadCount}
-        nowMs={chatNow}
-        onOpenChange={setChatOpen}
-        onSendChat={onSendChat}
-      />
 
       <TableAnalyticsDrawer
         open={analyticsOpen}

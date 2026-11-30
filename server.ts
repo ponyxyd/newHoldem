@@ -94,6 +94,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || "0.0.0.0";
 const TRUST_PROXY =
   process.env.TRUST_PROXY === "1" ||
   process.env.TRUST_PROXY?.toLowerCase() === "true";
@@ -107,8 +108,16 @@ const ALLOWED_CORS_ORIGINS =
           .filter(Boolean),
       );
 
+function allowsBrowserOrigin(origin: string | undefined, req: http.IncomingMessage): boolean {
+  if (!origin) return false;
+  if (RAW_CORS_ORIGIN !== "same-origin") return !!ALLOWED_CORS_ORIGINS?.has(origin);
+  const protocol = TRUST_PROXY && req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+  return origin === `${protocol}://${req.headers.host}`;
+}
+
 const MAX_CUSTOM_ROOMS = 60;
 const EMPTY_ROOM_IDLE_TTL_MS = 30 * 60 * 1000;
+const DISCONNECT_SEAT_GRACE_MS = 5 * 60 * 1000;
 const AFK_MAX_CONSECUTIVE_TIMEOUTS = 3;
 const SERVER_STARTED_AT = Date.now();
 
@@ -334,7 +343,7 @@ function createCustomRoom(params: {
     let oldestTs = Infinity;
     for (const [rid, rctx] of rooms.entries()) {
       if (rctx.isDefault || rid === "CLUB01") continue;
-      const hasHuman = rctx.state.players.some((p) => !p.isBot && p.connected);
+      const hasHuman = rctx.state.players.some((p) => !p.isBot);
       if (!hasHuman && rctx.lastActivityAt < oldestTs) {
         oldestTs = rctx.lastActivityAt;
         oldestEmptyId = rid;
@@ -1241,6 +1250,11 @@ function cleanupPlayerFromCurrentRoom(
   session.playerId = null;
 
   if (!ctx) return;
+  if (!immediate) {
+    for (const other of sessions.values()) {
+      if (other.roomId === roomId && other.playerId === playerId) return;
+    }
+  }
   const player = ctx.state.players.find((p) => p.id === playerId);
   if (!player) return;
 
@@ -1286,7 +1300,7 @@ function cleanupPlayerFromCurrentRoom(
         broadcastRoomState(ctx);
         broadcastRoomsList();
       }
-    }, 15_000),
+    }, DISCONNECT_SEAT_GRACE_MS),
   );
 }
 
@@ -1310,7 +1324,7 @@ async function startServer() {
     const reqOrigin = req.headers.origin;
     if (!ALLOWED_CORS_ORIGINS) {
       res.header("Access-Control-Allow-Origin", "*");
-    } else if (reqOrigin && ALLOWED_CORS_ORIGINS.has(reqOrigin)) {
+    } else if (reqOrigin && allowsBrowserOrigin(reqOrigin, req)) {
       res.header("Access-Control-Allow-Origin", reqOrigin);
       res.header("Vary", "Origin");
     }
@@ -1900,7 +1914,7 @@ async function startServer() {
         return;
       }
       const origin = info.origin || info.req.headers.origin;
-      if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
+      if (allowsBrowserOrigin(origin, info.req)) {
         done(true);
         return;
       }
@@ -2185,13 +2199,6 @@ async function startServer() {
             cleanupPlayerFromCurrentRoom(session, true);
           }
 
-          const key = `${targetRoomId}:${cleanId}`;
-          const pendingDisconnect = disconnectTimers.get(key);
-          if (pendingDisconnect) {
-            clearTimeout(pendingDisconnect);
-            disconnectTimers.delete(key);
-          }
-
           const lbProfile = leaderboard.getPlayerProfile(
             cleanName,
             verifiedUid,
@@ -2297,6 +2304,13 @@ async function startServer() {
             return;
           }
 
+          const key = `${targetRoomId}:${cleanId}`;
+          const pendingDisconnect = disconnectTimers.get(key);
+          if (pendingDisconnect) {
+            clearTimeout(pendingDisconnect);
+            disconnectTimers.delete(key);
+          }
+
           if (incomingSecret && !ctx.seatSecrets.has(cleanId)) {
             ctx.seatSecrets.set(cleanId, incomingSecret);
           }
@@ -2308,7 +2322,7 @@ async function startServer() {
           if (warmStats) {
             ctx.opponentProfiler.seedPriorFromBehaviorStats(cleanId, warmStats);
           }
-          ctx.consecutiveTimeouts.set(cleanId, 0);
+          if (!existingPlayer) ctx.consecutiveTimeouts.set(cleanId, 0);
 
           session.roomId = targetRoomId;
           session.playerId = cleanId;
@@ -2768,7 +2782,7 @@ async function startServer() {
       const toDelete: string[] = [];
       for (const [rid, ctx] of rooms.entries()) {
         if (ctx.isDefault || rid === "CLUB01") continue;
-        const hasHuman = ctx.state.players.some((p) => !p.isBot && p.connected);
+        const hasHuman = ctx.state.players.some((p) => !p.isBot);
         if (!hasHuman && now - ctx.lastActivityAt > EMPTY_ROOM_IDLE_TTL_MS) {
           toDelete.push(rid);
         }
@@ -2806,7 +2820,7 @@ async function startServer() {
           { stepAllIn: true },
         );
         if (res.ok) {
-          if (!turnPlayer.isBot) {
+          if (!turnPlayer.isBot && turnPlayer.connected) {
             const strikes =
               (ctx.consecutiveTimeouts.get(turnPlayer.id) ?? 0) + 1;
             ctx.consecutiveTimeouts.set(turnPlayer.id, strikes);
@@ -2877,8 +2891,8 @@ async function startServer() {
   process.once("SIGTERM", () => gracefulShutdown("SIGTERM"));
   process.once("SIGINT", () => gracefulShutdown("SIGINT"));
 
-  server.listen(PORT, "0.0.0.0", () => {
-    console.log(`Velvet Hold'em server running on http://0.0.0.0:${PORT}`);
+  server.listen(PORT, HOST, () => {
+    console.log(`Velvet Hold'em server running on http://${HOST}:${PORT}`);
   });
 }
 

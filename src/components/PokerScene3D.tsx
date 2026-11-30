@@ -1,8 +1,9 @@
-import { Component, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Component, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { Card, ClientPlayerView, ClientTableView } from '../shared/types';
+import { getSeatLayout } from '../shared/seatLayout';
 import { type DealStage, soundFx } from '../utils/soundFx';
 import {
   buildDealerButtonGroup,
@@ -13,6 +14,8 @@ import {
   CARD_HEIGHT,
   CHIP_HEIGHT,
   CHIP_RADIUS,
+  TABLE_RX,
+  TABLE_RZ,
   createSharedAssetFactory,
   type SharedAssetFactory,
 } from '../three/pokerModels';
@@ -40,19 +43,19 @@ import {
 
 export type CameraPreset = 'classic' | 'overhead';
 
-export type SeatElements = { current: Map<string, HTMLElement> };
-
 interface PokerScene3DProps {
-  seatElements?: SeatElements;
   table: ClientTableView | null;
   myPlayerId: string;
   cameraPreset?: CameraPreset;
   ambientOnly?: boolean;
   nudgePulse?: { targetPlayerId: string; key: number } | null;
   onWebGlUnavailable?: () => void;
+  seatLayerRef?: RefObject<HTMLElement | null>;
 }
 
 interface SeatAnchors3D {
+  seatIndex: number;
+  labelPos: THREE.Vector3;
   stackPos: THREE.Vector3;
   betPos: THREE.Vector3;
   cardPos: THREE.Vector3;
@@ -138,54 +141,35 @@ interface ImpactRingFx {
 const _scratchVecA = new THREE.Vector3();
 const _scratchVecB = new THREE.Vector3();
 
-const SHOE_WORLD_POS = new THREE.Vector3(-3.28, 0.14, -0.76);
+const SHOE_WORLD_POS = new THREE.Vector3(-3.74, 0.14, -1.12);
 const POT_WORLD_POS = new THREE.Vector3(0, 0, -0.84);
 const COMMUNITY_SLOTS_X = [-1.04, -0.52, 0, 0.52, 1.04];
 const COMMUNITY_Z = -0.04;
+const LABEL_RX = TABLE_RX + 0.40;
+const LABEL_RZ = TABLE_RZ + 0.34;
+const LABEL_Y = 0.14;
 
 function computeSeatAnchors(
   players: ClientPlayerView[],
   myPlayerId: string
 ): Map<string, SeatAnchors3D> {
   const map = new Map<string, SeatAnchors3D>();
-  if (players.length === 0) return map;
-
-  const selfIdx = players.findIndex((p) => p.id === myPlayerId);
-  const ordered: ClientPlayerView[] = [];
-  if (selfIdx >= 0) {
-    for (let i = 0; i < players.length; i++) {
-      ordered.push(players[(selfIdx + i) % players.length]);
-    }
-  } else {
-    ordered.push(...players);
-  }
-
-  const hasSelf = selfIdx >= 0;
-  const opponents = hasSelf ? ordered.slice(1) : ordered;
-
-  if (hasSelf) {
-    const self = ordered[0];
-    map.set(self.id, {
-      stackPos: new THREE.Vector3(-1.76, 0, 1.44),
-      betPos: new THREE.Vector3(-0.96, 0, 0.80),
-      cardPos: new THREE.Vector3(0, 0, 1.24),
-      dealerPos: new THREE.Vector3(0.94, 0, 1.38),
-      blindPos: new THREE.Vector3(-1.24, 0, 1.34),
-      facingAngle: 0,
-    });
-  }
-
-  const n = opponents.length;
-  const arcStart = n <= 3 ? Math.PI * 1.22 : Math.PI * 0.92;
-  const arcEnd = n <= 3 ? Math.PI * 1.78 : Math.PI * 2.08;
-
-  for (let i = 0; i < n; i++) {
-    const opp = opponents[i];
-    const t = n === 1 ? 0.5 : i / (n - 1);
-    const angle = THREE.MathUtils.lerp(arcStart, arcEnd, t);
+  for (const { player, angle } of getSeatLayout(players, myPlayerId)) {
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
-
+    const labelPos = new THREE.Vector3(cos * LABEL_RX, LABEL_Y, sin * LABEL_RZ);
+    if (player.id === myPlayerId) {
+      map.set(player.id, {
+        seatIndex: player.seatIndex, labelPos,
+        stackPos: new THREE.Vector3(-1.08, 0, 1.88),
+        betPos: new THREE.Vector3(-0.96, 0, 0.80),
+        cardPos: new THREE.Vector3(0, 0, 1.24),
+        dealerPos: new THREE.Vector3(0.94, 0, 1.38),
+        blindPos: new THREE.Vector3(-0.68, 0, 1.62),
+        facingAngle: 0,
+      });
+      continue;
+    }
     const tangentX = -sin;
     const tangentZ = cos;
     const stackOffset = 0.62;
@@ -213,7 +197,9 @@ function computeSeatAnchors(
     );
 
     const facingAngle = Math.atan2(-cos, -sin);
-    map.set(opp.id, { stackPos, betPos, cardPos, dealerPos, blindPos, facingAngle });
+    map.set(player.id, {
+      seatIndex: player.seatIndex, labelPos, stackPos, betPos, cardPos, dealerPos, blindPos, facingAngle,
+    });
   }
 
   return map;
@@ -221,9 +207,12 @@ function computeSeatAnchors(
 
 function getCameraGoal(
   preset: CameraPreset,
-  aspect: number,
-  ambientOnly: boolean
+  width: number,
+  height: number,
+  ambientOnly: boolean,
+  compactSeats: boolean
 ): { pos: THREE.Vector3; target: THREE.Vector3; fov: number } {
+  const aspect = width / Math.max(1, height);
   const isPortrait = aspect < 1.05;
   if (ambientOnly) {
     return {
@@ -232,17 +221,27 @@ function getCameraGoal(
       fov: isPortrait ? 48 : 40,
     };
   }
-  if (preset === 'overhead') {
-    return {
-      pos: new THREE.Vector3(0, isPortrait ? 11.2 : 8.2, isPortrait ? 3.1 : 2.35),
-      target: new THREE.Vector3(0, 0, isPortrait ? 0.25 : 0.08),
-      fov: isPortrait ? 48 : 41,
-    };
-  }
+  // Fit the whole rail plus half a seat plate on each edge of the actual arena.
+  const fov = 42;
+  const halfFovTan = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+  const tilt = THREE.MathUtils.degToRad(preset === 'overhead' ? 13 : 40);
+  const up = Math.cos(tilt);
+  const front = Math.sin(tilt);
+  const marginX = compactSeats ? 64 : 80;
+  const marginY = compactSeats ? 36 : 42;
+  const usableX = Math.max(0.55, 1 - 2 * marginX / Math.max(1, width));
+  const usableY = Math.max(0.45, 1 - 2 * marginY / Math.max(1, height));
+  // The near rail appears larger in perspective. Aim slightly toward it to center the ring.
+  const targetZ = LABEL_RZ * front * halfFovTan * usableY / up;
+  const target = new THREE.Vector3(0, LABEL_Y, targetZ);
+  const fitX =
+    Math.hypot(LABEL_RX / (halfFovTan * aspect * usableX), front * LABEL_RZ) - front * targetZ;
+  const fitY = (LABEL_RZ - targetZ) * (front + up / (halfFovTan * usableY));
+  const distance = Math.max(fitX, fitY);
   return {
-    pos: new THREE.Vector3(0, isPortrait ? 9.2 : 5.35, isPortrait ? 7.8 : 5.35),
-    target: new THREE.Vector3(0, -0.04, isPortrait ? 0.35 : 0.08),
-    fov: isPortrait ? 48 : 42,
+    pos: new THREE.Vector3(0, LABEL_Y + distance * up, targetZ + distance * front),
+    target,
+    fov,
   };
 }
 
@@ -273,28 +272,31 @@ function PokerScene3DInner({
   ambientOnly = false,
   nudgePulse = null,
   onWebGlUnavailable,
-  seatElements,
+  seatLayerRef,
 }: PokerScene3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const contextLostRef = useRef(false);
+  const compactSeats = (table?.players.length ?? 0) >= 7;
 
   const propsRef = useRef({
     table,
     myPlayerId,
     cameraPreset,
     ambientOnly,
+    compactSeats,
     onWebGlUnavailable,
-    seatElements,
+    seatLayerRef,
   });
   propsRef.current = {
     table,
     myPlayerId,
     cameraPreset,
     ambientOnly,
+    compactSeats,
     onWebGlUnavailable,
-    seatElements,
+    seatLayerRef,
   };
 
   const syncTableFnRef = useRef<(() => void) | null>(null);
@@ -391,12 +393,57 @@ function PokerScene3DInner({
 
     const initGoal = getCameraGoal(
       propsRef.current.cameraPreset,
-      aspect,
-      propsRef.current.ambientOnly
+      width, height,
+      propsRef.current.ambientOnly,
+      propsRef.current.compactSeats
     );
     const camera = new THREE.PerspectiveCamera(initGoal.fov, aspect, 0.1, 40);
     camera.position.copy(initGoal.pos);
     camera.lookAt(initGoal.target);
+
+    let labelAnchors = new Map<string, SeatAnchors3D>();
+    let labelLayer: HTMLElement | null = null;
+    let labelsChanged = true;
+    const lastCoordinates = new Map<number, { x: string; y: string }>();
+    const viewProjection = new THREE.Matrix4();
+    const lastProjection = new THREE.Matrix4();
+    const clipPoint = new THREE.Vector3();
+
+    function removeSeatStyle(seatIndex: number) {
+      labelLayer?.style.removeProperty(`--seat-${seatIndex}-x`);
+      labelLayer?.style.removeProperty(`--seat-${seatIndex}-y`);
+      lastCoordinates.delete(seatIndex);
+    }
+
+    // The DOM arena and canvas fill the same stage. Only update styles when seats or camera move.
+    function projectLabels() {
+      const layer = propsRef.current.ambientOnly ? null : propsRef.current.seatLayerRef?.current ?? null;
+      if (labelLayer !== layer) {
+        for (const index of lastCoordinates.keys()) removeSeatStyle(index);
+        labelLayer = layer;
+        labelsChanged = true;
+      }
+      if (!layer) return;
+      viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      if (!labelsChanged && lastProjection.equals(viewProjection)) return;
+      if (labelsChanged) {
+        const occupied = new Set(Array.from(labelAnchors.values(), (anchor) => anchor.seatIndex));
+        for (const index of lastCoordinates.keys()) {
+          if (!occupied.has(index)) removeSeatStyle(index);
+        }
+      }
+      labelsChanged = false;
+      lastProjection.copy(viewProjection);
+      for (const { seatIndex, labelPos } of labelAnchors.values()) {
+        clipPoint.copy(labelPos).applyMatrix4(viewProjection);
+        const x = `${((clipPoint.x + 1) * 50).toFixed(3)}%`;
+        const y = `${((1 - clipPoint.y) * 50).toFixed(3)}%`;
+        const last = lastCoordinates.get(seatIndex);
+        if (x !== last?.x) layer.style.setProperty(`--seat-${seatIndex}-x`, x);
+        if (y !== last?.y) layer.style.setProperty(`--seat-${seatIndex}-y`, y);
+        if (x !== last?.x || y !== last?.y) lastCoordinates.set(seatIndex, { x, y });
+      }
+    }
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(initGoal.target);
@@ -406,7 +453,7 @@ function PokerScene3DInner({
     controls.minPolarAngle = 0.22;
     controls.maxPolarAngle = 1.12;
     controls.minDistance = 4.5;
-    controls.maxDistance = 13.5;
+    controls.maxDistance = Math.max(13.5, initGoal.pos.distanceTo(initGoal.target) * 1.25);
     controls.enabled = !propsRef.current.ambientOnly;
     renderer.domElement.style.cursor = propsRef.current.ambientOnly ? 'default' : 'grab';
 
@@ -437,12 +484,14 @@ function PokerScene3DInner({
       const h = container.clientHeight || window.innerHeight;
       const g = getCameraGoal(
         propsRef.current.cameraPreset,
-        w / Math.max(1, h),
-        propsRef.current.ambientOnly
+        w, h,
+        propsRef.current.ambientOnly,
+        propsRef.current.compactSeats
       );
       camGoalPos.copy(g.pos);
       camGoalTarget.copy(g.target);
       camGoalFov = g.fov;
+      controls.maxDistance = Math.max(13.5, g.pos.distanceTo(g.target) * 1.25);
       cameraTransitionActive = true;
       wakeSoftwareLoopFn?.();
     };
@@ -499,10 +548,10 @@ function PokerScene3DInner({
     const bbBtnGoal = new THREE.Vector3();
 
     // Active turn felt spotlight halo ring
-    const turnRingGeo = new THREE.RingGeometry(0.36, 0.49, 48);
+    const turnRingGeo = new THREE.RingGeometry(0.32, 0.40, 48);
     turnRingGeo.rotateX(-Math.PI / 2);
     const turnRingMat = new THREE.MeshBasicMaterial({
-      color: 0xffd478,
+      color: 0xd4a853,
       transparent: true,
       opacity: 0.58,
       depthWrite: false,
@@ -919,6 +968,8 @@ function PokerScene3DInner({
     let wasAmbient = propsRef.current.ambientOnly;
 
     function clearDynamicTable() {
+      labelAnchors.clear();
+      labelsChanged = true;
       stacks.forEach((s) => dynamicGroup.remove(s.group));
       stacks.clear();
       for (let i = 0; i < 5; i++) {
@@ -945,88 +996,6 @@ function PokerScene3DInner({
       prevPlayerChips.clear();
     }
 
-    let seatAnchors = new Map<string, SeatAnchors3D>();
-    const projected = new THREE.Vector3();
-    const tableCenter = new THREE.Vector3();
-
-    function positionNameplates() {
-      const { seatElements: elements, myPlayerId: selfId, ambientOnly: isAmbient } = propsRef.current;
-      if (isAmbient || !elements?.current.size) return;
-
-      const width = container!.clientWidth;
-      const height = container!.clientHeight;
-      if (!width || !height) return;
-      tableCenter.set(0, 0, 0).project(camera);
-
-      const occupied: { x: number; y: number; width: number; height: number }[] = [];
-      const activeChats: { left: number; top: number; right: number; bottom: number }[] = [];
-      const placements: { element: HTMLElement; x: number; y: number; chat: HTMLElement | null; chatBelow: boolean }[] = [];
-      for (const [id, anchor] of seatAnchors) {
-        const element = elements.current.get(id);
-        if (!element) continue;
-
-        // Place the label just beyond the stack, away from the felt center.
-        projected.copy(anchor.stackPos).project(camera);
-        const dx = (projected.x - tableCenter.x) * width / 2;
-        const dy = (tableCenter.y - projected.y) * height / 2;
-        const distance = Math.hypot(dx, dy) || 1;
-        const boxWidth = element.offsetWidth;
-        const boxHeight = element.offsetHeight;
-        const outward = 22 + Math.abs(dx / distance) * boxWidth / 2
-          + Math.abs(dy / distance) * boxHeight / 2;
-        const lowX = 8 + boxWidth / 2;
-        const highX = width - lowX;
-        const lowY = 92 + boxHeight / 2;
-        const highY = Math.max(lowY, height - (id === selfId ? 105 : 122) - boxHeight / 2);
-        const x = THREE.MathUtils.clamp((projected.x + 1) * width / 2 + dx / distance * outward, lowX, highX);
-        const baseY = THREE.MathUtils.clamp((1 - projected.y) * height / 2 + dy / distance * outward, lowY, highY);
-        let y = baseY;
-        const intersects = (candidate: number) => occupied.some((box) =>
-          Math.abs(box.x - x) < (box.width + boxWidth) / 2 + 6 &&
-          Math.abs(box.y - candidate) < (box.height + boxHeight) / 2 + 6
-        );
-        for (let lane = 1; intersects(y) && lane <= 4; lane++) {
-          const offset = lane * (boxHeight + 7);
-          const above = baseY - offset;
-          const below = baseY + offset;
-          if (above >= lowY && !intersects(above)) y = above;
-          else if (below <= highY && !intersects(below)) y = below;
-        }
-        occupied.push({ x, y, width: boxWidth, height: boxHeight });
-        const chat = element.querySelector<HTMLElement>('.seat-chat');
-        let chatBelow = false;
-        if (chat) {
-          const chatWidth = chat.offsetWidth;
-          const chatHeight = chat.offsetHeight;
-          const center = THREE.MathUtils.clamp(x, 90, width - 90);
-          const left = center - chatWidth / 2;
-          const right = center + chatWidth / 2;
-          const above = y - boxHeight / 2 - chatHeight - 13;
-          const below = y + boxHeight / 2 + 9;
-          const overlapsChat = (top: number) => activeChats.some((box) =>
-            left < box.right + 4 && right > box.left - 4 &&
-            top < box.bottom + 4 && top + chatHeight > box.top - 4
-          );
-          chatBelow = below + chatHeight < height - 85 && (above < 61 || overlapsChat(above));
-          const top = chatBelow ? below : above;
-          activeChats.push({ left, top, right, bottom: top + chatHeight });
-        }
-        placements.push({ element, x, y, chat, chatBelow });
-      }
-
-      for (const { element, x, y, chat, chatBelow } of placements) {
-        const left = `${Math.round(x)}px`;
-        const top = `${Math.round(y)}px`;
-        if (element.style.left !== left) {
-          element.style.left = left;
-          element.style.setProperty('--seat-screen-x', left);
-        }
-        if (element.style.top !== top) element.style.top = top;
-        if (element.style.visibility !== 'visible') element.style.visibility = 'visible';
-        chat?.classList.toggle('seat-chat-below', chatBelow);
-      }
-    }
-
     syncTableFnRef.current = () => {
       const { table: t, myPlayerId: selfId, ambientOnly: isAmbient } = propsRef.current;
 
@@ -1044,7 +1013,8 @@ function PokerScene3DInner({
       if (isAmbient || !t) return;
 
       const anchors = computeSeatAnchors(t.players, selfId);
-      seatAnchors = anchors;
+      labelAnchors = anchors;
+      labelsChanged = true;
       const isNewHand = t.handNumber > prevHandNumber && prevHandNumber !== -1;
       const activeStackKeys = new Set<string>(['pot']);
 
@@ -1501,10 +1471,11 @@ function PokerScene3DInner({
       const h = container.clientHeight || window.innerHeight;
       camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
       cameraGoalFnRef.current?.();
     };
-    window.addEventListener('resize', onResize);
+    const resizeObserver = new ResizeObserver(onResize);
+    resizeObserver.observe(container);
 
     const startTimeMs = performance.now();
     let lastTimeMs = startTimeMs;
@@ -1613,7 +1584,7 @@ function PokerScene3DInner({
         turnHaloMesh.position.lerp(turnHaloGoal, hAlpha);
         const pulse = 1 + Math.sin(elapsedTotal * 5.0) * 0.08;
         turnHaloMesh.scale.setScalar(pulse);
-        turnRingMat.opacity = 0.78 + Math.sin(elapsedTotal * 5.0) * 0.1;
+        turnRingMat.opacity = 0.42 + Math.sin(elapsedTotal * 5.0) * 0.2;
       }
 
       // Stack Entrance Glide + Rigid Per-Chip Drop Settle + Grounded Spring Compression
@@ -1829,7 +1800,7 @@ function PokerScene3DInner({
         softwareDrawInFlight = true;
       }
       renderer.render(scene, camera);
-      positionNameplates();
+      projectLabels();
       if (isSoftwareGl) {
         const dealerMoving =
           dealerButtonModel.group.visible &&
@@ -1885,7 +1856,7 @@ function PokerScene3DInner({
     if (isSoftwareGl) {
       softwareDrawInFlight = true;
       renderer.render(scene, camera);
-      positionNameplates();
+      projectLabels();
       afterDraw(() => {
         softwareDrawInFlight = false;
         if (!disposed && softwareDirty) {
@@ -1901,7 +1872,8 @@ function PokerScene3DInner({
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(softwareTimerId);
-      window.removeEventListener('resize', onResize);
+      resizeObserver.disconnect();
+      for (const index of lastCoordinates.keys()) removeSeatStyle(index);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
@@ -1933,7 +1905,7 @@ function PokerScene3DInner({
 
   useEffect(() => {
     cameraGoalFnRef.current?.();
-  }, [cameraPreset, ambientOnly]);
+  }, [cameraPreset, ambientOnly, compactSeats]);
 
   useEffect(() => {
     if (nudgePulse?.targetPlayerId) {
