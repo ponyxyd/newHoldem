@@ -14,7 +14,80 @@ import {
   computeChipImpactOffsets,
   decomposeChipBetAudio,
   getTurnCueKey,
+  SoundFx,
 } from './soundFx';
+
+test('master mute gates music and effects, stops playing speech and discards late clips', async (t) => {
+  const node = () => ({
+    connections: new Set<unknown>(),
+    connect<T>(next: T) { this.connections.add(next); return next; },
+    disconnect() { this.connections.clear(); },
+  });
+  const parameter = () => ({
+    value: 1,
+    setValueAtTime(value: number) { this.value = value; },
+    cancelScheduledValues() {},
+    linearRampToValueAtTime() {},
+  });
+  const gain = () => ({ ...node(), gain: parameter() });
+  const gains: ReturnType<typeof gain>[] = [];
+  const destination = {};
+  const filter = { ...node(), frequency: parameter(), Q: parameter() };
+  const source = () => ({
+    ...node(), started: false, stopped: false,
+    start() { this.started = true; }, stop() { this.stopped = true; },
+  });
+  const clips: ReturnType<typeof source>[] = [];
+  class TestContext {
+    state = 'running';
+    currentTime = 1;
+    sampleRate = 8000;
+    destination = destination;
+    createGain() { const g = gain(); gains.push(g); return g; }
+    createBiquadFilter() { return filter; }
+    createBuffer() { return { getChannelData: () => new Float32Array(1) }; }
+    createBufferSource() { const clip = source(); clips.push(clip); return clip; }
+    async decodeAudioData() { return {}; }
+  }
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    AudioContext: TestContext, setInterval: () => 1, localStorage: { getItem: () => null, setItem() {} },
+  } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  let finishLoading!: (response: Response) => void;
+  t.mock.method(globalThis, 'fetch', (url: string) => url === 'pending'
+    ? new Promise<Response>(resolve => { finishLoading = resolve; })
+    : Promise.resolve(new Response('clip')));
+
+  const audio = new SoundFx();
+  audio.notifyUserInteraction();
+  await audio.playQuickChatVoice('ready');
+  const master = gains.find(g => g.connections.has(destination))!;
+  const effects = gains.find(g => clips[0].connections.has(g))!;
+  assert.ok(filter.connections.has(master) && effects.connections.has(master));
+  assert.ok(clips[0].started);
+  const pending = audio.playQuickChatVoice('pending');
+  audio.setMuted(true);
+  assert.equal(master.gain.value, 0);
+  assert.ok(clips[0].stopped);
+  assert.equal(effects.connections.size, 0, 'old scheduled effects are permanently disconnected');
+  audio.setBgmEnabled(false);
+  audio.setBgmEnabled(true);
+  audio.notifyUserInteraction();
+  assert.equal(master.gain.value, 0, 'the music setting and user gestures preserve master mute');
+  await audio.playQuickChatVoice('ready');
+  audio.setMuted(false);
+  assert.equal(master.gain.value, 1);
+  finishLoading(new Response('late clip'));
+  await pending;
+  assert.equal(clips.length, 1, 'a pre-mute request cannot start after unmuting');
+  await audio.playQuickChatVoice('ready');
+  assert.equal(clips.length, 2);
+  assert.ok(clips[1].started);
+});
 
 test('turn cue identifies only an actionable turn, including consecutive turns across streets', () => {
   const table = createTableState('CUE', 10, 20, 2000, 0);

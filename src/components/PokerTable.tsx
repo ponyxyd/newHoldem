@@ -218,13 +218,19 @@ export function PokerTable({
     return () => window.removeEventListener('keydown', onKey);
   }, [leavePromptOpen]);
 
-  // Tick timer for turn countdown AND next-hand countdown
   useEffect(() => {
-    if (!table.turnDeadline && !table.nextHandAt) return;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 250);
+    const deadline = Math.max(table.turnDeadline ?? 0, table.nextHandAt ?? 0, table.revealUntil ?? 0);
+    if (!deadline) return;
+    const start = Date.now();
+    setNow(start);
+    if (start >= deadline) return;
+    const id = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= deadline) window.clearInterval(id);
+    }, 250);
     return () => window.clearInterval(id);
-  }, [table.turnDeadline, table.nextHandAt]);
+  }, [table.turnDeadline, table.nextHandAt, table.revealUntil]);
 
   // Detect player join entrances & action transitions for Canvas dynamic impact bubbles
   useEffect(() => {
@@ -497,6 +503,10 @@ export function PokerTable({
   const canStart =
     hasEnoughPlayersToStart &&
     (!nextHandStarter.starterPlayerId || nextHandStarter.starterPlayerId === myPlayerId);
+  const revealSeconds = table.phase === 'showdown' && table.revealUntil
+    ? Math.max(0, Math.ceil((table.revealUntil - now) / 1000))
+    : 0;
+  const canDealNow = canStart && revealSeconds === 0;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -530,7 +540,7 @@ export function PokerTable({
             leavePromptOpen ||
             inspectedPlayerId !== null,
           chatOpen,
-          canStartHand: canStart,
+          canStartHand: canDealNow,
           isReconnecting,
           hasActiveTurnActions: Boolean(table.myAvailableActions),
         }
@@ -553,7 +563,7 @@ export function PokerTable({
     leavePromptOpen,
     inspectedPlayerId,
     chatOpen,
-    canStart,
+    canDealNow,
     isReconnecting,
     table.myAvailableActions,
     onStartHand,
@@ -690,6 +700,13 @@ export function PokerTable({
     }
     return '发牌中…';
   }, [table.allInRunout, table.phase, table.players.length, table.winners, activeTurnPlayer]);
+
+  const potBadge = (
+    <div className="community-pot" aria-label={`当前底池 ${overview.pot.toLocaleString()}`}>
+      <span>底池</span>
+      <strong data-testid="pot-amount">{overview.pot.toLocaleString()}</strong>
+    </div>
+  );
 
   return (
     <div className="poker-screen pointer-events-none relative z-10 flex min-h-dvh flex-col text-[#F3F1EC]">
@@ -857,17 +874,17 @@ export function PokerTable({
             type="button"
             data-testid="toggle-bgm-btn"
             onClick={onToggleBgm}
-            aria-pressed={bgmEnabled && !muted}
-            aria-label={bgmEnabled && !muted ? '关闭爵士背景乐' : '开启爵士背景乐'}
-            title={bgmEnabled && !muted ? '关闭爵士背景乐' : '开启爵士背景乐'}
+            aria-pressed={bgmEnabled}
+            aria-label="爵士背景乐"
+            title={`${bgmEnabled ? '关闭' : '开启'}爵士背景乐${muted ? '（当前全部静音）' : ''}`}
             className={`touch-manipulation relative flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
-              bgmEnabled && !muted
+              bgmEnabled
                 ? 'text-[#E8CF96] hover:bg-white/[0.06] hover:text-[#F6E2B3]'
                 : 'text-[#6F7A75] hover:bg-white/[0.06] hover:text-[#B5C0BA]'
             }`}
           >
             <Music className="h-3.5 w-3.5" aria-hidden="true" />
-            {(!bgmEnabled || muted) && (
+            {!bgmEnabled && (
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute h-[1.5px] w-4 rotate-45 rounded-full bg-current opacity-85"
@@ -879,9 +896,9 @@ export function PokerTable({
             type="button"
             data-testid="toggle-mute-btn"
             onClick={onToggleMute}
-            aria-pressed={!muted}
-            aria-label={muted ? '开启声音' : '静音'}
-            title={muted ? '开启声音' : '静音'}
+            aria-pressed={muted}
+            aria-label="全部静音"
+            title={muted ? '解除全部静音' : '静音背景音乐、音效和语音'}
             className="touch-manipulation flex h-8 w-8 items-center justify-center rounded-full text-[#A7B2AC] hover:bg-white/[0.06] hover:text-white transition-colors cursor-pointer"
           >
             {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
@@ -893,7 +910,6 @@ export function PokerTable({
         <section className="table-hud" data-testid="hand-overview-panel" aria-label="本局状态">
           <div className="table-hand-summary">
             <span data-testid="current-phase-label">{table.allInRunout ? '全下翻牌' : overview.phaseLabel}</span>
-            <span className="table-pot">底池 <strong data-testid="pot-amount">{overview.pot.toLocaleString()}</strong></span>
             <span data-testid="remaining-players">{overview.remainingPlayers < overview.totalPlayers ? `${overview.remainingPlayers}/${overview.totalPlayers}` : overview.totalPlayers} 人</span>
             {table.handNumber > 0 && (
               <button type="button" data-testid="bookmark-hand-btn" aria-label={isCurrentHandBookmarked ? '取消标记本手' : '标记本手'}
@@ -918,11 +934,12 @@ export function PokerTable({
         <div ref={seatLayerRef} className="table-arena" data-testid="seat-arena" data-mode={isDesktop ? '3d' : '2d'}
           data-dense={denseTable} data-crowded={table.players.length >= 9}>
           {scene}
-          {!isDesktop && (
+          {isDesktop ? <div className="table-pot-projection">{potBadge}</div> : (
             <section className="table-felt" data-testid="mobile-2d-board" aria-label="2D 牌桌">
               <div className="community-hand" aria-label="公共牌">
-                <div className="community-pot"><ChipStackVisual2D amount={table.pot} maxLayers={4} />
-                  <span>底池 <strong>{table.pot.toLocaleString()}</strong></span></div>
+                <div className="community-pot-group">
+                  <ChipStackVisual2D amount={table.pot} maxLayers={4} />{potBadge}
+                </div>
                 <div className="community-row">
                   {Array.from({ length: 5 }, (_, i) => {
                     const card = table.communityCards[i];
@@ -1005,7 +1022,14 @@ export function PokerTable({
           {/* Pre-hand / Between-hands Controls */}
           {(table.phase === 'waiting' || table.phase === 'showdown') && (
             <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2">
-              {canStart ? (
+              {revealSeconds > 0 ? (
+                <span
+                  data-testid="reveal-countdown"
+                  className="inline-flex h-9 items-center gap-1 rounded border border-[#D4A853]/40 bg-[#0D1012]/94 px-3.5 text-xs font-medium text-[#E8CF96] whitespace-nowrap"
+                >
+                  亮牌时间 · <b className="tabular-nums">{revealSeconds}</b> 秒后{nextHandSeconds !== null ? '自动发牌' : '可开下一手'}
+                </span>
+              ) : canDealNow ? (
                 <button
                   type="button"
                   data-testid="start-hand-btn"
@@ -1018,8 +1042,8 @@ export function PokerTable({
                   <span>
                     {table.phase === 'showdown'
                       ? nextHandSeconds !== null
-                        ? `立即下一局 (${nextHandSeconds}s)`
-                        : '下一局'
+                        ? `开始下一手 (${nextHandSeconds}s)`
+                        : '开始下一手'
                       : '开始发牌'}
                   </span>
                   <span className="hidden sm:inline text-xs font-semibold opacity-70">[N]</span>
@@ -1029,7 +1053,7 @@ export function PokerTable({
                   data-testid="waiting-dealer-next-hand"
                   className="inline-flex h-9 items-center rounded border border-white/[0.1] bg-[#0B0E10]/88 px-3.5 text-xs text-[#9AA5A0] whitespace-nowrap"
                 >
-                  等待庄位「{nextHandStarter.starterPlayerName}」提前开局
+                  等待庄位「{nextHandStarter.starterPlayerName}」发牌
                   {nextHandSeconds !== null ? ` · ${nextHandSeconds}s 后自动发牌` : ''}
                 </span>
               ) : null}

@@ -211,6 +211,8 @@ test('manual revealPlayerCards exposes hole cards after fold win and updates rep
   assert.equal(table.phase, 'showdown');
   // Before reveal, Alice cannot see Bob's hole cards
   const viewBefore = sanitizeTableForPlayer(table, 'p1');
+  assert.equal(viewBefore.revealUntil, 16_100);
+  assert.equal(viewBefore.nextHandAt, viewBefore.revealUntil);
   assert.equal(viewBefore.players.find((p) => p.id === 'p2')?.holeCards, null);
   assert.equal(sanitizeTableForPlayer(table, 'p2').canRevealMyCards, true);
 
@@ -220,6 +222,41 @@ test('manual revealPlayerCards exposes hole cards after fold win and updates rep
   const viewAfter = sanitizeTableForPlayer(table, 'p1');
   assert.equal(viewAfter.players.find((p) => p.id === 'p2')?.holeCards?.length, 2);
   assert.equal(viewAfter.analytics.handHistory[0].players.find((p) => p.id === 'p2')?.revealed, true);
+});
+
+test('a folded seat keeps its private cards through betting and runout, and may show them after settlement', () => {
+  const table = createTableState('FOLD_VIEW', 10, 20, 2000);
+  for (const id of ['p1', 'p2', 'p3']) addPlayerToTable(table, { id, name: id });
+  table.autoNextHandEnabled = false;
+  const view = (id: string) => sanitizeTableForPlayer(table, id);
+  const foldedCards = (id: string) => view(id).players.find(p => p.id === 'p1')?.holeCards;
+  startNewHand(table, () => 0.3, 1000, { stepAllIn: true });
+  const ownCards = foldedCards('p1');
+  assert.equal(ownCards?.length, 2);
+  assert.ok(applyPlayerAction(table, 'p1', { type: 'fold' }, 1100).ok);
+  assert.deepEqual(foldedCards('p1'), ownCards);
+  assert.equal(foldedCards('p2'), null);
+  assert.equal(view('p1').myAvailableActions, null);
+  assert.equal(applyPlayerAction(table, 'p1', { type: 'raise', amount: 200 }, 1150).ok, false);
+  assert.equal(revealPlayerCards(table, 'p1').ok, false);
+
+  assert.ok(applyPlayerAction(table, 'p2', { type: 'raise', amount: 2000 }, 1200, { stepAllIn: true }).ok);
+  assert.ok(applyPlayerAction(table, 'p3', { type: 'call' }, 1300, { stepAllIn: true }).ok);
+  assert.equal(table.allInRunout, true);
+  assert.equal(foldedCards('p3'), null);
+  assert.deepEqual(foldedCards('p1'), ownCards);
+  for (const now of [2000, 3000, 4000, 5000]) assert.ok(advanceAllInRunoutStep(table, now).ok);
+  assert.equal(table.phase, 'showdown');
+  assert.equal(table.nextHandAt, null);
+  assert.equal(view('p1').revealUntil, 20_000);
+  assert.equal(view('p1').canRevealMyCards, true);
+  assert.equal(foldedCards('p2'), null);
+  assert.equal(view('p2').analytics.handHistory[0].players.find(p => p.id === 'p1')?.holeCards, null);
+  assert.ok(revealPlayerCards(table, 'p1').ok);
+  assert.deepEqual(foldedCards('p2'), ownCards);
+  assert.deepEqual(view('p2').analytics.handHistory[0].players.find(p => p.id === 'p1')?.holeCards, ownCards);
+  assert.equal(view('p1').canRevealMyCards, false);
+  assert.equal(view('p1').revealUntil, 20_000);
 });
 
 test('sessionNetChips accumulates net wins and losses across consecutive hands for in-table standings', () => {
@@ -597,7 +634,7 @@ test('rebindPlayerIdInTable seamlessly transfers an existing seat without duplic
   assert.equal(table.playerStats['old_tab'], undefined);
 });
 
-test('resolveNextHandStarter restricts early next hand to human dealer and falls back to host when dealer is a bot', () => {
+test('resolveNextHandStarter restricts manual deals to the human dealer and falls back to the host when the dealer is a bot', () => {
   const humanTable = createTableState('ROOM_DEALER_START', 10, 20, 2000);
   addPlayerToTable(humanTable, { id: 'p1', name: 'HostA', chips: 2000 });
   addPlayerToTable(humanTable, { id: 'p2', name: 'DealerB', chips: 2000 });

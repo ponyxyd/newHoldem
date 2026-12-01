@@ -38,6 +38,7 @@ import {
   createTableState,
   DEFAULT_BIG_BLIND,
   DEFAULT_SMALL_BLIND,
+  getRevealUntil,
   STARTING_CHIPS,
   rebuyPlayerChips,
   rebindPlayerIdInTable,
@@ -1032,7 +1033,7 @@ function broadcastRoomState(ctx: RoomContext): void {
     state.players.some((p) => !p.isBot && p.connected) &&
     state.players.filter((p) => p.chips > 0 || p.isBot).length >= 2
   ) {
-    state.nextHandAt = Date.now() + AUTO_NEXT_HAND_DELAY_MS;
+    state.nextHandAt = getRevealUntil(state) ?? Date.now() + AUTO_NEXT_HAND_DELAY_MS;
   }
 
   for (const session of sessions.values()) {
@@ -1078,6 +1079,26 @@ function scheduleAllInStepIfNeeded(ctx: RoomContext): void {
   }, 1150);
 }
 
+function dealRoomHand(ctx: RoomContext, now: number): { ok: boolean; error?: string } {
+  const { state } = ctx;
+  const revealUntil = getRevealUntil(state);
+  if (revealUntil !== null && now < revealUntil) {
+    const seconds = Math.ceil((revealUntil - now) / 1000);
+    return { ok: false, error: `亮牌时间还剩 ${seconds} 秒，请稍后发牌` };
+  }
+  autoRebuyBustedBots(state);
+  if (!canStartHand(state)) {
+    return { ok: false, error: "至少需要 2 名有筹码的玩家才能开始" };
+  }
+  const started = startNewHand(state, cryptoRng, now, { stepAllIn: true });
+  if (started.ok) {
+    ctx.departedContributors = [];
+    broadcastRoomState(ctx);
+    broadcastRoomsList();
+  }
+  return started;
+}
+
 function scheduleAutoNextHandIfNeeded(ctx: RoomContext): void {
   if (ctx.autoNextTimer) {
     clearTimeout(ctx.autoNextTimer);
@@ -1097,24 +1118,18 @@ function scheduleAutoNextHandIfNeeded(ctx: RoomContext): void {
     return;
   }
 
-  if (!state.nextHandAt) {
-    state.nextHandAt = Date.now() + AUTO_NEXT_HAND_DELAY_MS;
-  }
+  if (!state.nextHandAt) return;
 
   const delay = Math.max(400, state.nextHandAt - Date.now());
   ctx.autoNextTimer = setTimeout(() => {
     ctx.autoNextTimer = null;
     if (state.phase !== "showdown" || !state.autoNextHandEnabled) return;
-    autoRebuyBustedBots(state);
-    if (!canStartHand(state)) return;
-    ctx.departedContributors = [];
-    const started = startNewHand(state, cryptoRng, Date.now(), {
-      stepAllIn: true,
-    });
-    if (started.ok) {
-      broadcastRoomState(ctx);
-      broadcastRoomsList();
+    const now = Date.now();
+    if (state.nextHandAt !== null && now < state.nextHandAt) {
+      scheduleAutoNextHandIfNeeded(ctx);
+      return;
     }
+    dealRoomHand(ctx, now);
   }, delay);
 }
 
@@ -2427,24 +2442,13 @@ async function startServer() {
               type: "error",
               message: starter.isDealerControlled
                 ? starter.starterPlayerName
-                  ? `当前由庄位「${starter.starterPlayerName}」决定是否提前开启下一局`
-                  : "当前由庄位决定是否提前开启下一局"
-                : "仅房主或庄位可提前开启下一局",
+                  ? `当前由庄位「${starter.starterPlayerName}」手动发牌`
+                  : "当前由庄位手动发牌"
+                : "仅房主或庄位可手动发牌",
             });
             return;
           }
-          autoRebuyBustedBots(ctx.state);
-          if (!canStartHand(ctx.state)) {
-            sendJson(ws, {
-              type: "error",
-              message: "至少需要 2 名有筹码的玩家才能开始",
-            });
-            return;
-          }
-          ctx.departedContributors = [];
-          const started = startNewHand(ctx.state, cryptoRng, Date.now(), {
-            stepAllIn: true,
-          });
+          const started = dealRoomHand(ctx, Date.now());
           if (!started.ok) {
             sendJson(ws, {
               type: "error",
@@ -2452,8 +2456,6 @@ async function startServer() {
             });
             return;
           }
-          broadcastRoomState(ctx);
-          broadcastRoomsList();
           return;
         }
 
@@ -2556,15 +2558,7 @@ async function startServer() {
 
         if (msg.type === "toggle_auto_next") {
           ctx.state.autoNextHandEnabled = Boolean(msg.enabled);
-          if (ctx.state.phase === "showdown") {
-            const potentialCount = ctx.state.players.filter(
-              (p) => p.chips > 0 || p.isBot,
-            ).length;
-            ctx.state.nextHandAt =
-              ctx.state.autoNextHandEnabled && potentialCount >= 2
-                ? Date.now() + AUTO_NEXT_HAND_DELAY_MS
-                : null;
-          }
+          if (!ctx.state.autoNextHandEnabled) ctx.state.nextHandAt = null;
           broadcastRoomState(ctx);
           return;
         }

@@ -599,7 +599,7 @@ export function BlindSettingsModal({
                     <div>
                       <div>爵士酒吧背景乐</div>
                       <div className="mt-0.5 text-[11px] text-[#727E78]">
-                        低频暖调钢琴与贝斯循环
+                        {muted ? '当前全部静音，解除后按此设置播放' : '低频暖调钢琴与贝斯循环'}
                       </div>
                     </div>
                     <span
@@ -631,9 +631,9 @@ export function BlindSettingsModal({
                     className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs text-[#DCE2DF] hover:bg-white/[0.02] transition-colors"
                   >
                     <div>
-                      <div>发牌与筹码音效</div>
+                      <div>牌桌声音总开关</div>
                       <div className="mt-0.5 text-[11px] text-[#727E78]">
-                        纸牌滑动、筹码落池与提醒声
+                        背景音乐、回合提醒、牌桌音效和预制语音
                       </div>
                     </div>
                     <span

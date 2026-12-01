@@ -391,6 +391,8 @@ export interface ClientTableView {
   allInRunout: boolean;
   nextHandAt: number | null;
   autoNextHandEnabled: boolean;
+  /** Server Unix milliseconds. Older servers omit the reveal window. */
+  revealUntil?: number | null;
   canRevealMyCards: boolean;
   pot: number;
   sidePots?: SidePotInfo[];
