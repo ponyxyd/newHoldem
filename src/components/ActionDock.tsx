@@ -150,8 +150,8 @@ export function ActionDock({
         disabled ? 'border-[#D4A853]/20 opacity-85' : 'border-[#D4A853]/30'
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs">
+      <div className="action-dock-summary flex flex-wrap items-center justify-between gap-2">
+        <div className="action-dock-state flex items-center gap-2 text-xs">
           <span
             className={`h-1.5 w-1.5 rounded-full ${
               disabled ? 'bg-[#F59E0B] animate-pulse' : 'bg-[#D4A853]'
@@ -174,7 +174,7 @@ export function ActionDock({
 
         {/* Standard Texas Hold'em pot-fraction sizing presets with exact amounts */}
         {raisePresets.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="action-raise-presets flex flex-wrap items-center gap-1">
             {raisePresets.map((preset) => {
               const isSelected = clampedRaise === preset.amount;
               return (
@@ -182,6 +182,8 @@ export function ActionDock({
                   key={preset.id}
                   type="button"
                   disabled={disabled}
+                  title={`${preset.label} · ${preset.amount}`}
+                  aria-label={`${preset.label}，${preset.amount}`}
                   onClick={() => setRaiseAmount(preset.amount)}
                   className={`touch-manipulation inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
                     preset.accent
@@ -194,7 +196,7 @@ export function ActionDock({
                   }`}
                 >
                   <span>{preset.label}</span>
-                  <span className="font-mono-num text-[10px] opacity-75">
+                  <span className="action-preset-amount font-mono-num text-[10px] opacity-75">
                     {preset.amount}
                   </span>
                 </button>

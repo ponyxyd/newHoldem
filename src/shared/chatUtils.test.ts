@@ -136,8 +136,8 @@ test('text outlasts emoji without resurfacing earlier bubbles from the same seat
   const emoji = { ...text, id: 'emoji', text: '👏', createdAt: 10500 };
   assert.equal(getActiveBubbleMap([text, emoji], 14499).get('p1')?.id, 'emoji');
   assert.equal(getActiveBubbleMap([text, emoji], 14500).has('p1'), false);
-  assert.equal(getActiveBubbleMap([text], 15999).get('p1')?.id, 'text');
-  assert.equal(getActiveBubbleMap([text], 16000).has('p1'), false);
+  assert.equal(getActiveBubbleMap([text], 17999).get('p1')?.id, 'text');
+  assert.equal(getActiveBubbleMap([text], 18000).has('p1'), false);
 });
 
 test('computeChatBubbleOffset produces deterministic, bounded, and varied offsets across messages', () => {

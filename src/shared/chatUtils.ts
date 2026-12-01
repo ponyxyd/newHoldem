@@ -2,7 +2,7 @@ import type { ChatMessage } from './types';
 
 export const MAX_CHAT_LENGTH = 60;
 export const MAX_CHAT_HISTORY = 80;
-export const CHAT_BUBBLE_TTL_MS = 6000;
+export const CHAT_BUBBLE_TTL_MS = 8000;
 const EMOTE_BUBBLE_TTL_MS = 4000;
 export const CHAT_WHISPER_TTL_MS = 10000;
 

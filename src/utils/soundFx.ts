@@ -1,3 +1,10 @@
+import type { ClientTableView } from '../shared/types';
+
+export function getTurnCueKey(table: ClientTableView, playerId: string): string | null {
+  if (table.currentTurnPlayerId !== playerId || !table.myAvailableActions) return null;
+  return `${table.roomId}:${table.handNumber}:${table.phase}:${table.currentBet}`;
+}
+
 export type DealStage = 'hole' | 'flop' | 'turn' | 'river';
 export type ChipDenomAudio = 5 | 25 | 100 | 500 | 1000;
 export type ChipActionKind = 'call' | 'raise' | 'allin' | 'blind';
@@ -1174,30 +1181,43 @@ class SoundFx {
   }
 
   public playNudge(): void {
-    this.playChime([880, 1174.66], 0.055);
-  }
-
-  public playYourTurn(): void {
-    if (!this.userInteracted || this.ctx?.state !== 'running') return;
-    this.playChime([660, 990], 0.095);
-  }
-
-  private playChime(frequencies: readonly number[], volume: number): void {
     const ctx = this.ensureSfxContext();
-    const output = this.sfxGain;
-    if (!ctx || !output) return;
+    if (!ctx || !this.sfxGain) return;
     const now = ctx.currentTime;
-    frequencies.forEach((freq, idx) => {
+    [880, 1174.66].forEach((freq, idx) => {
       const t = now + idx * 0.07;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(volume, t);
+      gain.gain.setValueAtTime(0.055, t);
       gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.15);
-      osc.connect(gain).connect(output);
+      osc.connect(gain).connect(this.sfxGain!);
       osc.start(t);
       osc.stop(t + 0.16);
+    });
+  }
+
+  public playYourTurn(): void {
+    const ctx = this.ctx;
+    const output = this.sfxGain;
+    if (!this.userInteracted || this.muted || ctx?.state !== 'running' || !output) return;
+
+    this.duckBgmBriefly(0.075, 0.28);
+    const now = ctx.currentTime;
+    [1046.50, 698.46].forEach((frequency, i) => {
+      const start = now + i * 0.16;
+      const end = start + (i === 0 ? 0.12 : 0.25);
+      const tone = ctx.createOscillator();
+      const envelope = ctx.createGain();
+      tone.type = 'triangle';
+      tone.frequency.setValueAtTime(frequency, start);
+      envelope.gain.setValueAtTime(0.0001, start);
+      envelope.gain.linearRampToValueAtTime(0.11, start + 0.01);
+      envelope.gain.exponentialRampToValueAtTime(0.0001, end);
+      tone.connect(envelope).connect(output);
+      tone.start(start);
+      tone.stop(end);
     });
   }
 

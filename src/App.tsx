@@ -37,7 +37,7 @@ import type {
   ServerWsMessage,
 } from "./shared/types";
 import type { BotChatConfigRequest } from "./components/TableChatPanel";
-import { type ChipActionKind, soundFx } from "./utils/soundFx";
+import { type ChipActionKind, getTurnCueKey, soundFx } from "./utils/soundFx";
 
 const SERVER_BASE_URL = (
   (import.meta.env.VITE_SERVER_URL as string | undefined) ?? ""
@@ -174,9 +174,9 @@ export default function App() {
 
   const { profile, updatePreferences, syncMatchOutcomeToCloud } = useAuth();
 
-  const seatElements = useRef(new Map<string, HTMLElement>());
-  const lastLocalTurnRef = useRef<string | null>(null);
+  const seatLayerRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const lastTurnCueRef = useRef<string | null>(null);
   const joinedRoomRef = useRef<{
     roomId: string;
     name: string;
@@ -401,6 +401,11 @@ export default function App() {
         } else if (msg.type === "leaderboard_update") {
           setLeaderboard(msg.entries);
         } else if (msg.type === "table_state") {
+          if (joinedRoomRef.current?.roomId === msg.state.roomId) {
+            const turnKey = getTurnCueKey(msg.state, playerId);
+            if (turnKey && turnKey !== lastTurnCueRef.current) soundFx.playYourTurn();
+            lastTurnCueRef.current = turnKey;
+          }
           setTable(msg.state);
           setScreen("playing");
           setErrorMsg(null);
@@ -460,6 +465,7 @@ export default function App() {
           }
         } else if (msg.type === "room_deleted") {
           soundFx.stopQuickChatVoice();
+          lastTurnCueRef.current = null;
           joinedRoomRef.current = null;
           setTable(null);
           setChatMessages([]);
@@ -525,6 +531,7 @@ export default function App() {
 
     return () => {
       disposed = true;
+      soundFx.stopQuickChatVoice();
       clearHeartbeat();
       document.removeEventListener(
         "visibilitychange",
@@ -590,20 +597,6 @@ export default function App() {
     leaderboard,
     syncMatchOutcomeToCloud,
   ]);
-
-  useEffect(() => {
-    if (screen !== "playing" || !table?.myAvailableActions ||
-        table.currentTurnPlayerId !== playerId) {
-      lastLocalTurnRef.current = null;
-      return;
-    }
-    if (wsStatus !== "connected") return;
-    const step = table.analytics?.currentPotTimeline.at(-1)?.step ?? 0;
-    const turn = JSON.stringify([table.roomId, table.handNumber, table.phase, step]);
-    if (lastLocalTurnRef.current === turn) return;
-    lastLocalTurnRef.current = turn;
-    soundFx.playYourTurn();
-  }, [playerId, screen, table, wsStatus]);
 
   // Trigger denomination-weighted physical chip collision audio on every Call, Raise/Bet, and All-in
   useEffect(() => {
@@ -952,6 +945,7 @@ export default function App() {
     }
     setLobbyFadingOut(false);
     soundFx.stopQuickChatVoice();
+    lastTurnCueRef.current = null;
     joinedRoomRef.current = null;
     sendWs({ type: "leave_room" });
     setTable(null);
@@ -1215,28 +1209,28 @@ export default function App() {
     />
   );
 
+  const scene = use3D ? (
+    <PokerScene3D
+      table={table}
+      myPlayerId={playerId}
+      cameraPreset={cameraPreset}
+      ambientOnly={isLobby}
+      nudgePulse={nudgePulse}
+      seatLayerRef={seatLayerRef}
+      onWebGlUnavailable={() => setWebglFailed(true)}
+    />
+  ) : null;
+
   return (
     <div className="relative min-h-dvh bg-[#090B0C]">
-      {/* Desktop (>=768px) Three.js 3D Poker Table; falls back cleanly to 2D if WebGL is unavailable */}
-      {use3D && (
-        <div className="fixed inset-0 z-0">
-          <PokerScene3D
-            table={table}
-            myPlayerId={playerId}
-            seatElements={seatElements}
-            cameraPreset={cameraPreset}
-            ambientOnly={isLobby}
-            nudgePulse={nudgePulse}
-            onWebGlUnavailable={() => setWebglFailed(true)}
-          />
-        </div>
-      )}
-
+      {isLobby && use3D && <div className="fixed inset-0 z-0">{scene}</div>}
       {isLobby ? (
         titleScreenElement(false)
       ) : (
         <div className="pointer-events-none animate-table-enter">
           <PokerTable
+            scene={scene}
+            seatLayerRef={seatLayerRef}
             table={table}
             myPlayerId={playerId}
             leaderboard={leaderboard}
@@ -1252,7 +1246,6 @@ export default function App() {
             muted={muted}
             bgmEnabled={bgmEnabled}
             isDesktop={use3D}
-            seatElements={seatElements}
             externalModalOpen={
               personalCenterOpen || rankingsOpen || emailModalOpen
             }

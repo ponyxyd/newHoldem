@@ -55,8 +55,9 @@ export function TableChatPanel({
       setTrayOpen(false);
       return;
     }
+    if (!window.matchMedia('(min-width: 768px) and (pointer: fine)').matches) return;
     const id = window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(id);
   }, [open]);
@@ -113,9 +114,7 @@ export function TableChatPanel({
 
   return (
     <div
-      className={`pointer-events-none fixed inset-x-2.5 bottom-3 z-30 flex flex-col items-start sm:inset-x-auto sm:left-4 ${
-        open ? 'sm:bottom-[120px] 2xl:bottom-4' : 'sm:bottom-4'
-      }`}
+      className={open ? 'table-chat-drawer pointer-events-none' : 'table-chat-tools pointer-events-none'}
     >
       {/* Whisper feed while collapsed */}
       {!open && whisperMessages.length > 0 && (
@@ -206,7 +205,7 @@ export function TableChatPanel({
           role="dialog"
           aria-label="牌桌闲聊"
           data-testid="table-chat-panel"
-          className="pointer-events-auto animate-chat-drawer flex max-h-[calc(100dvh-1.5rem)] w-full flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0B0E10]/92 text-[#F3F1EC] backdrop-blur-2xl shadow-[0_22px_54px_rgba(0,0,0,0.74)] sm:max-h-[calc(100dvh-8.5rem)] sm:w-[316px] 2xl:max-h-[calc(100dvh-2rem)]"
+          className="pointer-events-auto animate-chat-drawer flex max-h-[calc(100dvh-3.75rem-env(safe-area-inset-bottom))] w-full flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0B0E10]/92 text-[#F3F1EC] backdrop-blur-2xl shadow-[0_22px_54px_rgba(0,0,0,0.74)] md:max-h-[calc(100dvh-5.5rem-env(safe-area-inset-bottom))] md:w-[316px]"
         >
           {/* Minimal Editorial Header */}
           <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
@@ -297,7 +296,7 @@ export function TableChatPanel({
           {trayOpen && (
             <div
               data-testid="chat-reaction-tray"
-              className="chat-scroll max-h-[42dvh] shrink-0 overflow-y-auto overscroll-contain border-t border-white/[0.07] bg-[#080A0B]/92 px-3 py-2.5 space-y-2.5"
+              className="chat-scroll min-h-0 max-h-[42dvh] overflow-y-auto overscroll-contain border-t border-white/[0.07] bg-[#080A0B]/92 px-3 py-2.5 space-y-2.5"
             >
               <div className="grid grid-cols-8 gap-0.5" aria-label="快捷表情">
                 {CURATED_TABLE_EMOJIS.map((emoji) => (
@@ -309,19 +308,6 @@ export function TableChatPanel({
                     className="touch-manipulation flex h-8 w-full items-center justify-center rounded-lg text-[18px] leading-none hover:scale-115 hover:bg-white/[0.08] active:scale-90 transition-transform duration-150"
                   >
                     {emoji}
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-3 gap-1.5 border-t border-white/[0.06] pt-2.5" aria-label="快捷短语">
-                {CURATED_QUICK_PHRASES.map((phrase) => (
-                  <button
-                    key={phrase}
-                    type="button"
-                    onClick={() => handlePhraseClick(phrase)}
-                    className="touch-manipulation flex h-7 items-center justify-center rounded-md bg-white/[0.04] px-2 text-[11px] text-[#DEDAD0] hover:bg-[#D4A853]/16 hover:text-[#FAF2DC] active:scale-[0.98] transition-colors whitespace-nowrap truncate"
-                  >
-                    {phrase}
                   </button>
                 ))}
               </div>
@@ -344,6 +330,19 @@ export function TableChatPanel({
                   ))}
                 </div>
               </div>
+
+              <div className="grid grid-cols-3 gap-1.5 border-t border-white/[0.06] pt-2.5" aria-label="快捷短语">
+                {CURATED_QUICK_PHRASES.map((phrase) => (
+                  <button
+                    key={phrase}
+                    type="button"
+                    onClick={() => handlePhraseClick(phrase)}
+                    className="touch-manipulation flex h-7 items-center justify-center rounded-md bg-white/[0.04] px-2 text-[11px] text-[#DEDAD0] hover:bg-[#D4A853]/16 hover:text-[#FAF2DC] active:scale-[0.98] transition-colors whitespace-nowrap truncate"
+                  >
+                    {phrase}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -357,16 +356,17 @@ export function TableChatPanel({
                 type="button"
                 data-testid="chat-tray-toggle-btn"
                 onClick={() => setTrayOpen((prev) => !prev)}
-                aria-label={trayOpen ? '收起表情与短语' : '打开表情与短语'}
+                aria-label={trayOpen ? '收起语音、表情与短语' : '打开语音、表情与短语'}
                 aria-expanded={trayOpen}
-                title="表情与快捷短语"
-                className={`touch-manipulation flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors ${
+                title="语音、表情与快捷短语"
+                className={`touch-manipulation inline-flex min-h-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 text-[11px] font-medium transition-colors ${
                   trayOpen
                     ? 'bg-[#D4A853]/20 text-[#F3DFAC]'
-                    : 'text-[#8F9A95] hover:bg-white/[0.07] hover:text-white'
+                    : 'text-[#D9BD7F] hover:bg-white/[0.07] hover:text-white'
                 }`}
               >
                 <Smile className="h-4 w-4" aria-hidden="true" />
+                <span>语音/表情</span>
               </button>
 
               <input

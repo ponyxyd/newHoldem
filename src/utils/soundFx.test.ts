@@ -1,12 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addPlayerToTable,
+  applyPlayerAction,
+  createTableState,
+  sanitizeTableForPlayer,
+  startNewHand,
+} from '../shared/pokerEngine';
+import {
   CHIP_DENOM_AUDIO_LIBRARY,
   classifyChipBetWeight,
   computeChipAcousticLayering,
   computeChipImpactOffsets,
   decomposeChipBetAudio,
+  getTurnCueKey,
 } from './soundFx';
+
+test('turn cue identifies only an actionable turn, including consecutive turns across streets', () => {
+  const table = createTableState('CUE', 10, 20, 2000, 0);
+  const key = (id: string) => getTurnCueKey(sanitizeTableForPlayer(table, id), id);
+  addPlayerToTable(table, { id: 'a', name: 'A' });
+  addPlayerToTable(table, { id: 'b', name: 'B' });
+  assert.equal(key('a'), null);
+  startNewHand(table, () => 0.5);
+  assert.ok(key('a'));
+  assert.equal(key('b'), null);
+  assert.equal(key('spectator'), null);
+
+  assert.ok(applyPlayerAction(table, 'a', { type: 'call' }).ok);
+  const preflop = key('b');
+  assert.ok(preflop);
+  assert.equal(key('b'), preflop);
+  assert.equal(key('a'), null);
+  assert.ok(applyPlayerAction(table, 'b', { type: 'check' }).ok);
+  const flop = key('b');
+  assert.ok(flop);
+  assert.notEqual(flop, preflop);
+  assert.ok(applyPlayerAction(table, 'b', { type: 'check' }).ok);
+  assert.ok(applyPlayerAction(table, 'a', { type: 'raise', amount: 40 }).ok);
+  assert.ok(key('b'));
+  assert.notEqual(key('b'), flop);
+  assert.ok(applyPlayerAction(table, 'b', { type: 'fold' }).ok);
+  assert.equal(key('b'), null);
+  assert.equal(key('a'), null);
+});
 
 test('CHIP_DENOM_AUDIO_LIBRARY models heavier mass and lower modal frequency for higher denominations', () => {
   const denoms = [5, 25, 100, 500, 1000] as const;
