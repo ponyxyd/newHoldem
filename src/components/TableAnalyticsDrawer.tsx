@@ -726,6 +726,7 @@ export function TableAnalyticsDrawer({
                         <PlayerAvatar
                           avatar={row.player.avatar}
                           name={row.player.name}
+                          isBot={row.player.isBot}
                           size="sm"
                         />
 

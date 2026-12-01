@@ -127,6 +127,7 @@ export function PlayerProfileModal({
             <PlayerAvatar
               avatar={resolved.avatar}
               name={player.name}
+              isBot={player.isBot}
               size="lg"
               rankTier={resolved.rankTier}
               showRankAura

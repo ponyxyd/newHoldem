@@ -59,6 +59,7 @@ test('SQLite EmailAuthStore persists accounts, revokes tokens on logout, and blo
     assert.equal(afterSpoof?.handsPlayed, 0);
     assert.deepEqual(afterSpoof?.achievements, []);
     assert.equal(afterSpoof?.avatar, 'spade');
+    assert.equal(store.updatePreferences(uid, { avatar: 'friend-08' }, t0 + 2500)?.avatar, 'friend-08');
 
     // Authoritative server-side recording DOES update stats & persists to SQLite
     const authUpdate = store.recordAuthoritativeHandOutcome(
@@ -90,6 +91,7 @@ test('SQLite EmailAuthStore persists accounts, revokes tokens on logout, and blo
     const sessionBeforeLogout = reloaded.verifySessionToken(token, t0 + 5000);
     assert.equal(sessionBeforeLogout?.points, 1220);
     assert.equal(sessionBeforeLogout?.handsWon, 1);
+    assert.equal(sessionBeforeLogout?.avatar, 'friend-08');
 
     // Revoke token on logout -> token must immediately become invalid
     assert.equal(reloaded.revokeSessionToken(token, t0 + 6000), true);

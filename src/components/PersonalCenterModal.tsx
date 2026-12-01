@@ -27,6 +27,7 @@ import {
 import {
   AVATAR_PRESETS,
   MAX_CUSTOM_AVATAR_BYTES,
+  resolveHumanAvatar,
   sanitizeAvatar,
 } from "../shared/avatarUtils";
 import {
@@ -321,6 +322,8 @@ export function PersonalCenterModal({
 
   if (!open) return null;
 
+  const portraitName = draftName.trim() || playerName;
+  const selectedAvatar = resolveHumanAvatar(playerAvatar, portraitName);
   const unlockedSet = new Set<AchievementId>(unlockedIds);
   const activeEquippedId = resolveEquippedAchievement(
     equippedPref,
@@ -449,8 +452,8 @@ export function PersonalCenterModal({
             {/* Portrait Pedestal (clean portrait, zero overlapping corner clutter) */}
             <div className="flex flex-col items-center text-center">
               <PlayerAvatar
-                avatar={previewProfile.avatar}
-                name={draftName.trim() || playerName || "V"}
+                avatar={playerAvatar}
+                name={portraitName}
                 size="xl"
                 rankTier={previewProfile.rankTier}
                 showRankAura
@@ -1382,15 +1385,14 @@ export function PersonalCenterModal({
             })()
           ) : (
             <div className="chat-scroll flex-1 overflow-y-auto px-5 py-5 sm:px-6 space-y-6">
-              {/* Emblem Gallery Section (Unboxed, includes default name monogram + system emblems) */}
               <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
                   <div>
                     <span className="text-xs font-semibold text-[#EAE6DC]">
                       系统头像与自定义形象
                     </span>
                     <p className="mt-0.5 text-[11px] text-[#7E8883]">
-                      可选默认姓名头像、内置俱乐部徽章或上传本地图片
+                      选择合照中的头像，或上传自己的图片。
                     </p>
                   </div>
 
@@ -1406,7 +1408,7 @@ export function PersonalCenterModal({
                         className="touch-manipulation inline-flex h-8 items-center gap-1 rounded border border-white/[0.12] px-2.5 text-xs text-[#9AA5A0] hover:bg-white/[0.05] hover:text-white transition-colors cursor-pointer"
                       >
                         <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                        <span>恢复默认姓名</span>
+                        <span>按昵称分配</span>
                       </button>
                     )}
                     <button
@@ -1429,14 +1431,15 @@ export function PersonalCenterModal({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-4 sm:grid-cols-7 gap-2.5">
+                <div className="grid grid-cols-4 xl:grid-cols-8 gap-2.5">
                   {AVATAR_PRESETS.map((preset) => {
-                    const selected = playerAvatar === preset.id;
+                    const selected = selectedAvatar === preset.id;
                     return (
                       <button
                         key={preset.id}
                         type="button"
                         data-testid={`avatar-preset-${preset.id}`}
+                        aria-label={`选择头像 ${preset.label}`}
                         aria-pressed={selected}
                         onClick={() => {
                           setUploadError(null);
@@ -1450,7 +1453,7 @@ export function PersonalCenterModal({
                       >
                         <PlayerAvatar
                           avatar={preset.id}
-                          name={draftName || playerName || "V"}
+                          name={preset.label}
                           size="sm"
                         />
                         <span className="text-[11px] leading-none whitespace-nowrap">

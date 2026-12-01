@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { AchievementTier } from "../shared/achievements";
-import { getAvatarInitial, isCustomAvatarDataUrl } from "../shared/avatarUtils";
+import { getAvatarInitial, isCustomAvatarDataUrl, resolveHumanAvatar } from "../shared/avatarUtils";
 import {
   RANK_TIER_LABELS,
   type RankTier,
@@ -10,6 +10,7 @@ import {
 interface PlayerAvatarProps {
   avatar?: string;
   name: string;
+  isBot?: boolean;
   size?: "xs" | "sm" | "md" | "lg" | "xl";
   level?: number;
   levelTier?: AchievementTier;
@@ -138,6 +139,7 @@ function renderPresetEmblem(id: string, name: string) {
 export function PlayerAvatar({
   avatar,
   name,
+  isBot = false,
   size = "sm",
   levelTier,
   rankTier,
@@ -152,14 +154,11 @@ export function PlayerAvatar({
     mapAchievementTierToRankTier(levelTier ?? syncedProfile?.levelInfo.tier) ??
     "bronze";
 
-  const [imgFailed, setImgFailed] = useState(false);
-
-  useEffect(() => {
-    setImgFailed(false);
-  }, [effectiveAvatar]);
+  const portrait = isBot ? null : resolveHumanAvatar(effectiveAvatar, name);
+  const imageSrc = portrait && (isCustomAvatarDataUrl(portrait) ? portrait : `/avatars/${portrait}.webp`);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   const sizeClass = SIZE_MAP[size];
-  const isCustom = isCustomAvatarDataUrl(effectiveAvatar) && !imgFailed;
   const ringClass = showRankAura
     ? RANK_BORDER_CLASS[effectiveRankTier]
     : "border-white/[0.16]";
@@ -175,16 +174,16 @@ export function PlayerAvatar({
         data-rank-tier={showRankAura ? effectiveRankTier : undefined}
         className={`${sizeClass} relative z-10 shrink-0 overflow-hidden rounded-full border-[1.5px] bg-[#121618] ${ringClass} ${className}`}
       >
-        {isCustom ? (
+        {imageSrc && imageSrc !== failedSrc ? (
           <img
-            src={effectiveAvatar}
+            src={imageSrc}
             alt={name || "玩家头像"}
             referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
+            onError={() => setFailedSrc(imageSrc)}
             className="h-full w-full object-cover"
           />
         ) : (
-          renderPresetEmblem(effectiveAvatar, name)
+          renderPresetEmblem(isBot ? effectiveAvatar : "default", name)
         )}
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, X } from 'lucide-react';
-import { AVATAR_PRESETS, isCustomAvatarDataUrl, sanitizeAvatar } from '../shared/avatarUtils';
+import { AVATAR_PRESETS, isCustomAvatarDataUrl, resolveHumanAvatar, sanitizeAvatar } from '../shared/avatarUtils';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface SeatEntryModalProps {
@@ -9,7 +9,6 @@ interface SeatEntryModalProps {
   tableName: string;
   initialName: string;
   initialAvatar: string;
-  isAuthenticated?: boolean;
   onClose: () => void;
   onConfirm: (playerName: string, avatar: string) => void;
 }
@@ -20,7 +19,6 @@ export function SeatEntryModal({
   tableName,
   initialName,
   initialAvatar,
-  isAuthenticated = false,
   onClose,
   onConfirm,
 }: SeatEntryModalProps) {
@@ -54,6 +52,8 @@ export function SeatEntryModal({
 
   if (!open) return null;
 
+  const selectedAvatar = resolveHumanAvatar(avatar, name);
+  const savedAvatar = sanitizeAvatar(initialAvatar);
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = name.trim();
@@ -76,7 +76,7 @@ export function SeatEntryModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[388px] overflow-hidden rounded-lg border border-white/[0.09] bg-[#0C0F11] text-[#F3F1EC] shadow-[0_28px_72px_rgba(0,0,0,0.78)]"
+        className="max-h-full w-full max-w-[388px] overflow-y-auto rounded-lg border border-white/[0.09] bg-[#0C0F11] text-[#F3F1EC] shadow-[0_28px_72px_rgba(0,0,0,0.78)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -131,60 +131,43 @@ export function SeatEntryModal({
             />
           </div>
 
-          {isAuthenticated ? (
-            <div className="flex items-center gap-3 border-y border-white/[0.08] py-3">
-              <PlayerAvatar
-                avatar={sanitizeAvatar(initialAvatar)}
-                name={name.trim() || 'V'}
-                size="md"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium text-[#DEDAD2]">沿用账号当前头像</div>
-                <p className="mt-0.5 text-[11px] text-[#7E8883]">
-                  已登录账号无需重复选头像，可随时在个人中心更换
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div>
-              <div className="mb-2.5 flex items-center justify-between">
-                <span className="text-xs font-medium text-[#A9B3AE]">头像</span>
-                {isCustomAvatarDataUrl(avatar) && (
-                  <span className="text-[11px] text-[#D4A853]">已使用自定义头像</span>
-                )}
-              </div>
+          <fieldset>
+            <legend className="mb-2.5 text-xs font-medium text-[#A9B3AE]">头像</legend>
 
-              <div className="grid grid-cols-7 gap-1.5">
-                {AVATAR_PRESETS.map((preset) => {
-                  const selected = avatar === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      data-testid={`seat-avatar-${preset.id}`}
-                      aria-label={`选择头像 ${preset.label}`}
-                      aria-pressed={selected}
-                      onClick={() => setAvatar(preset.id)}
-                      className={`touch-manipulation flex flex-col items-center justify-center gap-1 rounded-md py-2 transition-colors cursor-pointer ${
-                        selected
-                          ? 'bg-[#D4A853]/16 text-[#F5E4B8] ring-1 ring-[#D4A853]/70'
-                          : 'text-[#848F8A] hover:bg-white/[0.05] hover:text-[#E2E8E5]'
-                      }`}
-                    >
-                      <PlayerAvatar
-                        avatar={preset.id}
-                        name={name.trim() || 'V'}
-                        size="sm"
-                      />
-                      <span className="text-[10px] leading-none whitespace-nowrap">
-                        {preset.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {[
+                ...AVATAR_PRESETS,
+                ...(isCustomAvatarDataUrl(savedAvatar) ? [{ id: 'custom', label: '已上传' }] : []),
+              ].map((preset) => {
+                const value = preset.id === 'custom' ? savedAvatar : preset.id;
+                const selected = selectedAvatar === value;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`seat-avatar-${preset.id}`}
+                    aria-label={`选择头像 ${preset.label}`}
+                    aria-pressed={selected}
+                    onClick={() => setAvatar(value)}
+                    className={`touch-manipulation flex flex-col items-center justify-center gap-1 rounded-md py-2 transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-[#D4A853]/16 text-[#F5E4B8] ring-1 ring-[#D4A853]/70'
+                        : 'text-[#848F8A] hover:bg-white/[0.05] hover:text-[#E2E8E5]'
+                    }`}
+                  >
+                    <PlayerAvatar
+                      avatar={value}
+                      name={preset.label}
+                      size="sm"
+                    />
+                    <span className="text-[10px] leading-none whitespace-nowrap">
+                      {preset.label}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-          )}
+          </fieldset>
 
           {localError && (
             <p role="alert" className="text-xs font-medium text-[#F87171]">
