@@ -4,6 +4,7 @@ import type {
   EquippedAchievementPref,
 } from './achievements';
 import { evaluateBestHand } from './handEvaluator';
+import { chooseBotAvatar, getFriendAvatar } from './avatarUtils';
 import type {
   AvailableActions,
   Card,
@@ -31,7 +32,7 @@ export const DEFAULT_TURN_TIMEOUT_SEC = 30;
 export const MIN_TURN_TIMEOUT_SEC = 10;
 export const MAX_TURN_TIMEOUT_SEC = 180;
 export const TURN_TIMEOUT_MS = DEFAULT_TURN_TIMEOUT_SEC * 1000;
-export const AUTO_NEXT_HAND_DELAY_MS = 8000;
+export const AUTO_NEXT_HAND_DELAY_MS = 15_000;
 export const MAX_HAND_HISTORY = 50;
 
 /**
@@ -222,9 +223,9 @@ export function resolveNextHandSeats(state: TableState): NextBlindPreview {
 }
 
 /**
- * Determines which human player is authorized to start / trigger the next hand early.
+ * Determines which human player may manually deal the next hand.
  * - Whoever currently holds the Dealer button (庄位: `dealerSeatIndex` in showdown, or
- *   `previewDealerSeatIndex` in waiting) decides whether to start the next hand early.
+ *   `previewDealerSeatIndex` in waiting) decides when to deal after the reveal window.
  * - If the Dealer seat is occupied by a Bot (or offline/absent), falls back to the room host
  *   (or first seated human) so solo-vs-bot practice tables never stall.
  */
@@ -414,7 +415,9 @@ export function addPlayerToTable(
   if (existing) {
     existing.connected = true;
     existing.name = params.name;
-    if (params.avatar) {
+    if (existing.isBot) {
+      existing.avatar = getFriendAvatar(existing.name, existing.avatar, params.avatar);
+    } else if (params.avatar) {
       existing.avatar = params.avatar;
     }
     if (params.achievements) {
@@ -450,7 +453,7 @@ export function addPlayerToTable(
   const player: TablePlayer = {
     id: params.id,
     name: params.name,
-    avatar: params.avatar ?? 'default',
+    avatar: params.isBot ? chooseBotAvatar(params.name, params.avatar, state.players) : params.avatar ?? 'default',
     achievements: params.achievements ?? [],
     achievementDates: params.achievementDates ?? {},
     equippedAchievement: params.equippedAchievement,
@@ -673,6 +676,15 @@ function recordActionAndPot(
     };
     state.currentPotTimeline.push(pt);
   }
+}
+
+/** Earliest real-time deal after settlement, including when automatic dealing is paused. */
+export function getRevealUntil(state: TableState): number | null {
+  if (state.phase !== 'showdown') return null;
+  const completed = state.handHistory[state.handHistory.length - 1];
+  return completed?.handNumber === state.handNumber
+    ? completed.timestamp + AUTO_NEXT_HAND_DELAY_MS
+    : null;
 }
 
 export function canStartHand(state: TableState): boolean {
@@ -1332,7 +1344,7 @@ function finalizeHandReplayAndStats(state: TableState, now: number): void {
         return {
           id: p.id,
           name: p.name,
-          avatar: p.avatar,
+          avatar: p.isBot ? getFriendAvatar(p.name, p.avatar) : p.avatar,
           seatIndex: p.seatIndex,
           chipsAfter: p.chips,
           netChange,
@@ -1637,7 +1649,7 @@ export function sanitizeTableForPlayer(state: TableState, viewerId: string): Cli
     return {
       id: p.id,
       name: p.name,
-      avatar: p.avatar,
+      avatar: p.isBot ? getFriendAvatar(p.name, p.avatar) : p.avatar,
       seatIndex: p.seatIndex,
       isBot: p.isBot,
       connected: p.connected,
@@ -1706,6 +1718,7 @@ export function sanitizeTableForPlayer(state: TableState, viewerId: string): Cli
     turnDeadline: state.turnDeadline,
     allInRunout: state.allInRunout,
     nextHandAt: state.nextHandAt,
+    revealUntil: getRevealUntil(state),
     autoNextHandEnabled: state.autoNextHandEnabled,
     canRevealMyCards,
     pot: state.pot,

@@ -142,16 +142,22 @@ const _scratchVecA = new THREE.Vector3();
 const _scratchVecB = new THREE.Vector3();
 
 const SHOE_WORLD_POS = new THREE.Vector3(-3.74, 0.14, -1.12);
-const POT_WORLD_POS = new THREE.Vector3(0, 0, -0.84);
+const POT_WORLD_POS = new THREE.Vector3(-0.68, 0, -0.88);
+const POT_LABEL_POS = new THREE.Vector3(0.20, 0.04, -0.88);
 const COMMUNITY_SLOTS_X = [-1.04, -0.52, 0, 0.52, 1.04];
 const COMMUNITY_Z = -0.04;
 const LABEL_RX = TABLE_RX + 0.40;
 const LABEL_RZ = TABLE_RZ + 0.34;
 const LABEL_Y = 0.14;
 
+function getTableWidthScale(aspect: number, ambientOnly: boolean) {
+  return ambientOnly ? 1 : THREE.MathUtils.clamp(aspect / 2, 1, 1.65);
+}
+
 function computeSeatAnchors(
   players: ClientPlayerView[],
-  myPlayerId: string
+  myPlayerId: string,
+  tableWidthScale: number
 ): Map<string, SeatAnchors3D> {
   const map = new Map<string, SeatAnchors3D>();
   for (const { player, angle } of getSeatLayout(players, myPlayerId)) {
@@ -202,6 +208,16 @@ function computeSeatAnchors(
     });
   }
 
+  // Move each setting outward with its rail. Cards and chips retain their real proportions.
+  for (const seat of map.values()) {
+    const offset = seat.labelPos.x * (tableWidthScale - 1);
+    seat.labelPos.x += offset;
+    seat.stackPos.x += offset;
+    seat.cardPos.x += offset;
+    seat.dealerPos.x += offset;
+    seat.blindPos.x += offset;
+    seat.betPos.x += offset * 0.65;
+  }
   return map;
 }
 
@@ -224,7 +240,12 @@ function getCameraGoal(
   // Fit the whole rail plus half a seat plate on each edge of the actual arena.
   const fov = 42;
   const halfFovTan = Math.tan(THREE.MathUtils.degToRad(fov / 2));
-  const tilt = THREE.MathUtils.degToRad(preset === 'overhead' ? 13 : 40);
+  // On wide screens a shallower classic view lets the oval fill the long axis
+  // while keeping avatars, cards and chips in their natural proportions.
+  const railRadiusX = LABEL_RX * getTableWidthScale(aspect, ambientOnly);
+  const wideTilt = Math.acos(THREE.MathUtils.clamp(railRadiusX / (LABEL_RZ * aspect), 0, 1));
+  const tilt = preset === 'overhead' ? THREE.MathUtils.degToRad(13)
+    : THREE.MathUtils.clamp(wideTilt, THREE.MathUtils.degToRad(40), THREE.MathUtils.degToRad(58));
   const up = Math.cos(tilt);
   const front = Math.sin(tilt);
   const marginX = compactSeats ? 64 : 80;
@@ -235,7 +256,7 @@ function getCameraGoal(
   const targetZ = LABEL_RZ * front * halfFovTan * usableY / up;
   const target = new THREE.Vector3(0, LABEL_Y, targetZ);
   const fitX =
-    Math.hypot(LABEL_RX / (halfFovTan * aspect * usableX), front * LABEL_RZ) - front * targetZ;
+    Math.hypot(railRadiusX / (halfFovTan * aspect * usableX), front * LABEL_RZ) - front * targetZ;
   const fitY = (LABEL_RZ - targetZ) * (front + up / (halfFovTan * usableY));
   const distance = Math.max(fitX, fitY);
   return {
@@ -420,6 +441,8 @@ function PokerScene3DInner({
       const layer = propsRef.current.ambientOnly ? null : propsRef.current.seatLayerRef?.current ?? null;
       if (labelLayer !== layer) {
         for (const index of lastCoordinates.keys()) removeSeatStyle(index);
+        labelLayer?.style.removeProperty('--pot-x');
+        labelLayer?.style.removeProperty('--pot-y');
         labelLayer = layer;
         labelsChanged = true;
       }
@@ -434,6 +457,9 @@ function PokerScene3DInner({
       }
       labelsChanged = false;
       lastProjection.copy(viewProjection);
+      clipPoint.copy(POT_LABEL_POS).applyMatrix4(viewProjection);
+      layer.style.setProperty('--pot-x', `${((clipPoint.x + 1) * 50).toFixed(3)}%`);
+      layer.style.setProperty('--pot-y', `${((1 - clipPoint.y) * 50).toFixed(3)}%`);
       for (const { seatIndex, labelPos } of labelAnchors.values()) {
         clipPoint.copy(labelPos).applyMatrix4(viewProjection);
         const x = `${((clipPoint.x + 1) * 50).toFixed(3)}%`;
@@ -506,7 +532,7 @@ function PokerScene3DInner({
     keyLight.shadow.mapSize.height = 1024;
     keyLight.shadow.camera.near = 1;
     keyLight.shadow.camera.far = 20;
-    const d = 6.2;
+    const d = 8;
     keyLight.shadow.camera.left = -d;
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
@@ -524,10 +550,13 @@ function PokerScene3DInner({
     const factory: SharedAssetFactory = createSharedAssetFactory(textures, isSoftwareGl);
 
     const tableModel = buildPokerTableGroup(textures);
+    let tableWidthScale = getTableWidthScale(aspect, propsRef.current.ambientOnly);
+    tableModel.group.scale.x = tableWidthScale;
     scene.add(tableModel.group);
 
     const shoeModel = buildDealerShoeGroup(textures, isSoftwareGl);
     shoeModel.group.position.copy(SHOE_WORLD_POS);
+    shoeModel.group.position.x *= tableWidthScale;
     shoeModel.group.position.y = 0;
     shoeModel.group.rotation.y = -0.45;
     scene.add(shoeModel.group);
@@ -608,7 +637,7 @@ function PokerScene3DInner({
     nudgePulseFnRef.current = (targetPlayerId: string) => {
       const { table: t, myPlayerId: selfId } = propsRef.current;
       if (!t) return;
-      const anchors = computeSeatAnchors(t.players, selfId);
+      const anchors = computeSeatAnchors(t.players, selfId, tableWidthScale);
       const a = anchors.get(targetPlayerId);
       if (!a) return;
       spawnImpactRing(a.cardPos.x, a.cardPos.z, 1.55);
@@ -894,14 +923,14 @@ function PokerScene3DInner({
       onLand?: () => void
     ) {
       const mesh = factory.createCardMesh(card);
-      mesh.position.copy(SHOE_WORLD_POS);
+      mesh.position.copy(shoeModel.group.position);
       mesh.rotation.set(0, -0.45, Math.PI);
       mesh.visible = false;
       dynamicGroup.add(mesh);
 
       flyingCards.push({
         mesh,
-        from: SHOE_WORLD_POS.clone(),
+        from: shoeModel.group.position.clone(),
         to: to.clone(),
         targetRotY,
         flipToFaceUp,
@@ -1012,7 +1041,7 @@ function PokerScene3DInner({
 
       if (isAmbient || !t) return;
 
-      const anchors = computeSeatAnchors(t.players, selfId);
+      const anchors = computeSeatAnchors(t.players, selfId, tableWidthScale);
       labelAnchors = anchors;
       labelsChanged = true;
       const isNewHand = t.handNumber > prevHandNumber && prevHandNumber !== -1;
@@ -1290,8 +1319,8 @@ function PokerScene3DInner({
           if (!a) continue;
           const existingCards = holeCardMeshes.get(p.id);
 
-          // Keep revealed folded player's hole cards visible at showdown if they clicked 亮牌
-          const hideFoldedCards = p.folded && !(t.phase === 'showdown' && p.revealed);
+          // The server includes the owner's private cards and other seats' public cards.
+          const hideFoldedCards = p.folded && !p.holeCards?.length;
           if (!p.inHand || hideFoldedCards) {
             if (existingCards) {
               existingCards.forEach((m) => dynamicGroup.remove(m));
@@ -1470,6 +1499,13 @@ function PokerScene3DInner({
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
       camera.aspect = w / Math.max(1, h);
+      const nextTableWidthScale = getTableWidthScale(camera.aspect, propsRef.current.ambientOnly);
+      if (Math.abs(nextTableWidthScale - tableWidthScale) > 0.002) {
+        tableWidthScale = nextTableWidthScale;
+        tableModel.group.scale.x = tableWidthScale;
+        shoeModel.group.position.x = SHOE_WORLD_POS.x * tableWidthScale;
+        syncTableFnRef.current?.();
+      }
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
       cameraGoalFnRef.current?.();
@@ -1874,6 +1910,8 @@ function PokerScene3DInner({
       clearTimeout(softwareTimerId);
       resizeObserver.disconnect();
       for (const index of lastCoordinates.keys()) removeSeatStyle(index);
+      labelLayer?.style.removeProperty('--pot-x');
+      labelLayer?.style.removeProperty('--pot-y');
       document.removeEventListener('visibilitychange', onVisibilityChange);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);

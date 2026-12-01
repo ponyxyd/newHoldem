@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { AVATAR_PRESETS, resolvePlayerAvatar } from './avatarUtils';
 import {
   addPlayerToTable,
   advanceAllInRunoutStep,
@@ -18,6 +19,47 @@ import {
   startNewHand,
   updateTableBlindSettings,
 } from './pokerEngine';
+
+test('bot seats store friend portraits, avoid human defaults and balance repeated requests', () => {
+  const table = createTableState('PORTRAITS');
+  const custom = 'data:image/webp;base64,AAAA';
+  addPlayerToTable(table, { id: 'human', name: '林深', avatar: 'spade' });
+  addPlayerToTable(table, { id: 'upload', name: '牌友', avatar: custom });
+  const humanPortrait = resolvePlayerAvatar('spade', '林深');
+  const saved = AVATAR_PRESETS.find(preset => preset.id !== humanPortrait)!.id;
+  const seen = new Set([humanPortrait]);
+  for (let i = 0; i < 15; i++) {
+    const result = addPlayerToTable(table, { id: `bot-${i}`, name: `陪练${i}`, avatar: saved, isBot: true });
+    assert.ok(result.ok);
+    const assigned = table.players.at(-1)!.avatar!;
+    assert.match(assigned, /^friend-0[1-8]$/);
+    if (i === 0) assert.equal(assigned, saved);
+    if (i < 7) assert.ok(!seen.has(assigned));
+    seen.add(assigned);
+  }
+  const view = sanitizeTableForPlayer(table, 'human');
+  assert.equal(view.players.find(p => p.id === 'upload')!.avatar, custom);
+  const portraits = view.players.map(p => resolvePlayerAvatar(p.avatar, p.name));
+  for (const { id } of AVATAR_PRESETS) {
+    assert.equal(portraits.filter(shown => shown === id).length, 2);
+  }
+  // Rejoining keeps the original seat portrait even when history suggests a different one.
+  addPlayerToTable(table, { id: 'bot-0', name: '陪练0', avatar: humanPortrait, isBot: true });
+  assert.equal(table.players.find(p => p.id === 'bot-0')!.avatar, saved);
+});
+
+test('old bot seats show a stable portrait to every viewer and reserve it for new bot arrivals', () => {
+  const table = createTableState('OLD-PORTRAITS');
+  addPlayerToTable(table, { id: 'old', name: '旧陪练', isBot: true });
+  table.players[0]!.avatar = 'fox';
+  const first = sanitizeTableForPlayer(table, 'a').players[0]!.avatar;
+  assert.match(first!, /^friend-0[1-8]$/);
+  addPlayerToTable(table, { id: 'new', name: '新陪练', avatar: first, isBot: true });
+  const second = sanitizeTableForPlayer(table, 'b');
+  assert.equal(second.players[0]!.avatar, first);
+  assert.notEqual(second.players[1]!.avatar, first);
+  assert.equal(second.players[1]!.avatar, table.players[1]!.avatar);
+});
 
 test('heads-up blinds, turn order, and fold win work cleanly', () => {
   const table = createTableState('ROOM1', 10, 20);
@@ -211,6 +253,8 @@ test('manual revealPlayerCards exposes hole cards after fold win and updates rep
   assert.equal(table.phase, 'showdown');
   // Before reveal, Alice cannot see Bob's hole cards
   const viewBefore = sanitizeTableForPlayer(table, 'p1');
+  assert.equal(viewBefore.revealUntil, 16_100);
+  assert.equal(viewBefore.nextHandAt, viewBefore.revealUntil);
   assert.equal(viewBefore.players.find((p) => p.id === 'p2')?.holeCards, null);
   assert.equal(sanitizeTableForPlayer(table, 'p2').canRevealMyCards, true);
 
@@ -220,6 +264,41 @@ test('manual revealPlayerCards exposes hole cards after fold win and updates rep
   const viewAfter = sanitizeTableForPlayer(table, 'p1');
   assert.equal(viewAfter.players.find((p) => p.id === 'p2')?.holeCards?.length, 2);
   assert.equal(viewAfter.analytics.handHistory[0].players.find((p) => p.id === 'p2')?.revealed, true);
+});
+
+test('a folded seat keeps its private cards through betting and runout, and may show them after settlement', () => {
+  const table = createTableState('FOLD_VIEW', 10, 20, 2000);
+  for (const id of ['p1', 'p2', 'p3']) addPlayerToTable(table, { id, name: id });
+  table.autoNextHandEnabled = false;
+  const view = (id: string) => sanitizeTableForPlayer(table, id);
+  const foldedCards = (id: string) => view(id).players.find(p => p.id === 'p1')?.holeCards;
+  startNewHand(table, () => 0.3, 1000, { stepAllIn: true });
+  const ownCards = foldedCards('p1');
+  assert.equal(ownCards?.length, 2);
+  assert.ok(applyPlayerAction(table, 'p1', { type: 'fold' }, 1100).ok);
+  assert.deepEqual(foldedCards('p1'), ownCards);
+  assert.equal(foldedCards('p2'), null);
+  assert.equal(view('p1').myAvailableActions, null);
+  assert.equal(applyPlayerAction(table, 'p1', { type: 'raise', amount: 200 }, 1150).ok, false);
+  assert.equal(revealPlayerCards(table, 'p1').ok, false);
+
+  assert.ok(applyPlayerAction(table, 'p2', { type: 'raise', amount: 2000 }, 1200, { stepAllIn: true }).ok);
+  assert.ok(applyPlayerAction(table, 'p3', { type: 'call' }, 1300, { stepAllIn: true }).ok);
+  assert.equal(table.allInRunout, true);
+  assert.equal(foldedCards('p3'), null);
+  assert.deepEqual(foldedCards('p1'), ownCards);
+  for (const now of [2000, 3000, 4000, 5000]) assert.ok(advanceAllInRunoutStep(table, now).ok);
+  assert.equal(table.phase, 'showdown');
+  assert.equal(table.nextHandAt, null);
+  assert.equal(view('p1').revealUntil, 20_000);
+  assert.equal(view('p1').canRevealMyCards, true);
+  assert.equal(foldedCards('p2'), null);
+  assert.equal(view('p2').analytics.handHistory[0].players.find(p => p.id === 'p1')?.holeCards, null);
+  assert.ok(revealPlayerCards(table, 'p1').ok);
+  assert.deepEqual(foldedCards('p2'), ownCards);
+  assert.deepEqual(view('p2').analytics.handHistory[0].players.find(p => p.id === 'p1')?.holeCards, ownCards);
+  assert.equal(view('p1').canRevealMyCards, false);
+  assert.equal(view('p1').revealUntil, 20_000);
 });
 
 test('sessionNetChips accumulates net wins and losses across consecutive hands for in-table standings', () => {
@@ -597,7 +676,7 @@ test('rebindPlayerIdInTable seamlessly transfers an existing seat without duplic
   assert.equal(table.playerStats['old_tab'], undefined);
 });
 
-test('resolveNextHandStarter restricts early next hand to human dealer and falls back to host when dealer is a bot', () => {
+test('resolveNextHandStarter restricts manual deals to the human dealer and falls back to the host when the dealer is a bot', () => {
   const humanTable = createTableState('ROOM_DEALER_START', 10, 20, 2000);
   addPlayerToTable(humanTable, { id: 'p1', name: 'HostA', chips: 2000 });
   addPlayerToTable(humanTable, { id: 'p2', name: 'DealerB', chips: 2000 });

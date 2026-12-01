@@ -734,7 +734,6 @@ export function TitleScreen({
         tableName={pendingSeatRoom?.tableName ?? '私人牌桌'}
         initialName={initialName || profile?.displayName || ''}
         initialAvatar={profile ? sanitizeAvatar(profile.avatar || avatar) : avatar}
-        isAuthenticated={Boolean(profile)}
         onClose={() => setPendingSeatRoom(null)}
         onConfirm={(chosenName, chosenAvatar) => {
           if (!pendingSeatRoom) return;

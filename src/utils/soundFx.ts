@@ -374,9 +374,10 @@ function safeReadStorage(key: string): string | null {
   }
 }
 
-class SoundFx {
+export class SoundFx {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private masterGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private bgmGain: GainNode | null = null;
   private bgmFilter: BiquadFilterNode | null = null;
@@ -401,9 +402,11 @@ class SoundFx {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
 
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : 1;
+      this.masterGain.connect(this.ctx.destination);
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = this.muted ? 0 : 1;
-      this.sfxGain.connect(this.ctx.destination);
+      this.sfxGain.connect(this.masterGain);
 
       this.bgmFilter = this.ctx.createBiquadFilter();
       this.bgmFilter.type = 'lowpass';
@@ -413,7 +416,7 @@ class SoundFx {
       this.bgmGain = this.ctx.createGain();
       this.bgmGain.gain.value = 0;
       this.bgmGain.connect(this.bgmFilter);
-      this.bgmFilter.connect(this.ctx.destination);
+      this.bgmFilter.connect(this.masterGain);
     }
 
     if (this.ctx.state === 'suspended') {
@@ -446,6 +449,7 @@ class SoundFx {
   public notifyUserInteraction(): void {
     if (typeof window === 'undefined') return;
     this.userInteracted = true;
+    if (this.muted) return;
     const ctx = this.initAudioGraph();
     if (!ctx) return;
     if (this.bgmEnabled) {
@@ -453,21 +457,33 @@ class SoundFx {
     }
   }
 
-  public setMuted(muted: boolean): void {
+  public setMuted(muted: boolean, { persist = true } = {}): void {
+    if (this.muted === muted) return;
     this.muted = muted;
     if (muted) this.stopQuickChatVoice();
-    if (typeof window !== 'undefined') {
+    if (persist && typeof window !== 'undefined') {
       try {
         window.localStorage.setItem('velvet_sfx_muted', muted ? '1' : '0');
       } catch {
         // Ignore storage errors
       }
     }
-    if (this.sfxGain && this.ctx) {
-      this.sfxGain.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.03);
-    }
-    if (this.bgmGain && this.ctx) {
-      this.startOrFadeBgm(!muted && this.bgmEnabled);
+    if (!muted && this.userInteracted) this.initAudioGraph();
+    if (this.masterGain && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.setValueAtTime(muted ? 0 : 1, now);
+      if (muted && this.sfxGain) {
+        // Scheduled deal/turn notes must stay silent if the player quickly unmutes.
+        this.sfxGain.disconnect();
+        this.sfxGain = this.ctx.createGain();
+        this.sfxGain.connect(this.masterGain);
+      }
+      if (muted && this.bgmGain) {
+        this.bgmGain.gain.cancelScheduledValues(now);
+        this.bgmGain.gain.setValueAtTime(0, now);
+      } else {
+        this.startOrFadeBgm(this.bgmEnabled);
+      }
     }
   }
 
@@ -500,7 +516,7 @@ class SoundFx {
     }
 
     // Newer clips, muting, and leaving the table supersede pending playback.
-    if (request !== this.quickChatRequest || ctx.state !== 'running') return;
+    if (request !== this.quickChatRequest || this.muted || ctx.state !== 'running') return;
     this.quickChatSource?.stop();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -529,7 +545,7 @@ class SoundFx {
       }
     }
     // Never create an AudioContext before the first user gesture
-    if (!this.userInteracted) return;
+    if (!this.userInteracted || this.muted) return;
     this.initAudioGraph();
     this.startOrFadeBgm(enabled && !this.muted);
   }
@@ -558,7 +574,7 @@ class SoundFx {
     } else {
       this.bgmGain.gain.cancelScheduledValues(now);
       this.bgmGain.gain.setValueAtTime(this.bgmGain.gain.value, now);
-      this.bgmGain.gain.linearRampToValueAtTime(0.0001, now + 0.45);
+      this.bgmGain.gain.linearRampToValueAtTime(0, now + 0.45);
     }
   }
 
@@ -1203,22 +1219,29 @@ class SoundFx {
     const output = this.sfxGain;
     if (!this.userInteracted || this.muted || ctx?.state !== 'running' || !output) return;
 
-    this.duckBgmBriefly(0.075, 0.28);
+    this.duckBgmBriefly(0.045, 0.68);
     const now = ctx.currentTime;
-    [1046.50, 698.46].forEach((frequency, i) => {
-      const start = now + i * 0.16;
-      const end = start + (i === 0 ? 0.12 : 0.25);
+    // Two short pickup notes followed by an ascending fifth and octave.
+    const phrase = [
+      { frequency: 659.25, offset: 0, duration: 0.08 },
+      { frequency: 659.25, offset: 0.115, duration: 0.08 },
+      { frequency: 987.77, offset: 0.26, duration: 0.13 },
+      { frequency: 1318.51, offset: 0.435, duration: 0.25 },
+    ];
+    for (const { frequency, offset, duration } of phrase) {
+      const start = now + offset;
+      const end = start + duration;
       const tone = ctx.createOscillator();
       const envelope = ctx.createGain();
       tone.type = 'triangle';
       tone.frequency.setValueAtTime(frequency, start);
       envelope.gain.setValueAtTime(0.0001, start);
-      envelope.gain.linearRampToValueAtTime(0.11, start + 0.01);
+      envelope.gain.linearRampToValueAtTime(0.15, start + 0.01);
       envelope.gain.exponentialRampToValueAtTime(0.0001, end);
       tone.connect(envelope).connect(output);
       tone.start(start);
       tone.stop(end);
-    });
+    }
   }
 
   public playReveal(): void {

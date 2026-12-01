@@ -696,10 +696,24 @@ export default function App() {
     }
   }, [table, isDesktop, webglFailed]);
 
-  // Global M shortcut to mute SFX/BGM audio (ignores Ctrl/Meta/Alt combos and editable elements)
+  const handleToggleMute = useCallback(() => {
+    const next = !soundFx.isMuted();
+    soundFx.setMuted(next);
+    if (!next) soundFx.notifyUserInteraction();
+    setMuted(next);
+  }, []);
+
+  // A master mute applies to all sounds, including other open tabs for this game.
   useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== "velvet_sfx_muted" && e.key !== null) return;
+      if (e.storageArea !== window.localStorage) return;
+      const next = e.storageArea.getItem("velvet_sfx_muted") === "1";
+      soundFx.setMuted(next, { persist: false });
+      setMuted(next);
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -711,16 +725,16 @@ export default function App() {
         return;
       }
       if (e.key.toLowerCase() === "m") {
-        setMuted((prev) => {
-          const next = !prev;
-          soundFx.setMuted(next);
-          return next;
-        });
+        handleToggleMute();
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [handleToggleMute]);
 
   const handleEnterTable = useCallback(
     (name: string, room: string, avatar: string) => {
@@ -1052,35 +1066,13 @@ export default function App() {
     sendWs({ type: "reveal_cards" });
   }, [sendWs]);
 
-  const handleToggleMute = useCallback(() => {
-    setMuted((prev) => {
-      const next = !prev;
-      soundFx.setMuted(next);
-      return next;
-    });
-  }, []);
-
   const handleToggleBgm = useCallback(() => {
-    soundFx.notifyUserInteraction();
-    if (muted) {
-      setMuted(false);
-      soundFx.setMuted(false);
-      setBgmEnabled(true);
-      soundFx.setBgmEnabled(true);
-      if (profile) {
-        void updatePreferences({ bgmEnabled: true });
-      }
-      return;
-    }
-    setBgmEnabled((prev) => {
-      const next = !prev;
-      soundFx.setBgmEnabled(next);
-      if (profile) {
-        void updatePreferences({ bgmEnabled: next });
-      }
-      return next;
-    });
-  }, [muted, profile, updatePreferences]);
+    const next = !soundFx.isBgmEnabled();
+    soundFx.setBgmEnabled(next);
+    if (next) soundFx.notifyUserInteraction();
+    setBgmEnabled(next);
+    if (profile) void updatePreferences({ bgmEnabled: next });
+  }, [profile, updatePreferences]);
 
   const handleToggleCameraPreset = useCallback(() => {
     setCameraPreset((prev) => (prev === "classic" ? "overhead" : "classic"));

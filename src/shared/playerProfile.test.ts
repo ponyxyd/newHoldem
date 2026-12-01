@@ -124,10 +124,24 @@ test('resolvePlayerAvatarProfile preserves explicit player custom avatar over le
 test('getBotClubPreset and buildBotInitialStats hydrate named club bots with synced medals and level', () => {
   const preset = getBotClubPreset('周屿');
   assert.ok(preset);
+  assert.equal(preset.avatar, 'friend-03');
   const init = buildBotInitialStats(preset);
   assert.ok(init.achievements.length >= 2);
   assert.ok(init.level >= 5);
   assert.equal(Object.keys(init.achievementDates).length, init.achievements.length);
+});
+
+test('a seated bot retains its assigned portrait when the leaderboard has a different one', () => {
+  const bot = { name: '陈默', isBot: true, avatar: 'friend-07', achievements: [] };
+  const history: LeaderboardEntry = {
+    playerName: '陈默', avatar: 'friend-04', points: 1000, handsWon: 0, handsPlayed: 0,
+    netChips: 0, bestHandName: '', bestHandScore: 0, updatedAt: 0,
+  };
+  assert.equal(resolvePlayerAvatarProfile(bot, [history]).avatar, 'friend-07');
+  assert.equal(resolvePlayerAvatarProfile({ ...bot, avatar: 'spade' }, [history]).avatar, 'friend-04');
+  history.avatar = 'data:image/webp;base64,AAAA';
+  assert.equal(resolvePlayerAvatarProfile({ ...bot, avatar: 'spade' }, [history]).avatar, 'friend-01');
+  assert.equal(resolvePlayerAvatarProfile({ ...bot, isBot: false, avatar: history.avatar }, []).avatar, history.avatar);
 });
 
 test('resolvePlayerAvatarProfile updates dynamic rankTier (bronze/silver/gold/diamond) from leaderboard', () => {
