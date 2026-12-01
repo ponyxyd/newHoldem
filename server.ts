@@ -51,7 +51,7 @@ import {
   updateTableBlindSettings,
 } from "./src/shared/pokerEngine";
 import { evaluateBestHand } from "./src/shared/handEvaluator";
-import { sanitizeAvatar } from "./src/shared/avatarUtils";
+import { getFriendAvatar, sanitizeAvatar } from "./src/shared/avatarUtils";
 import {
   appendChatHistory,
   MAX_CHAT_HISTORY,
@@ -1023,6 +1023,9 @@ function recordShowdownIfNeeded(ctx: RoomContext): void {
 
 function broadcastRoomState(ctx: RoomContext): void {
   ctx.lastActivityAt = Date.now();
+  for (const player of ctx.state.players) {
+    if (player.isBot) player.avatar = getFriendAvatar(player.name, player.avatar);
+  }
   recordShowdownIfNeeded(ctx);
 
   const { state } = ctx;
@@ -2573,16 +2576,6 @@ async function startServer() {
             BOT_NAMES.find((n) => !usedNames.has(n)) ??
             `陪练 Bot ${ctx.state.players.length + 1}`;
           const botId = `bot_${Date.now()}_${crypto.randomInt(100, 1000)}`;
-          const botAvatarPool = [
-            "spade",
-            "owl",
-            "fox",
-            "lion",
-            "crown",
-            "phoenix",
-          ];
-          const fallbackAvatar =
-            botAvatarPool[ctx.state.players.length % botAvatarPool.length];
           const botPreset = getBotClubPreset(nextName);
           const lbBotProfile = leaderboard.getPlayerProfile(nextName);
           const botInit = botPreset ? buildBotInitialStats(botPreset) : null;
@@ -2594,11 +2587,7 @@ async function startServer() {
             ...(botInit?.achievementDates ?? {}),
             ...(lbBotProfile.achievementDates ?? {}),
           };
-          const botAvatar =
-            (lbBotProfile.avatar &&
-            sanitizeAvatar(lbBotProfile.avatar) !== "default"
-              ? sanitizeAvatar(lbBotProfile.avatar)
-              : botPreset?.avatar) ?? fallbackAvatar;
+          const botAvatar = getFriendAvatar(nextName, lbBotProfile.avatar, botPreset?.avatar);
           const botLevel = computePlayerLevel({
             achievements: botAchievements,
             handsPlayed: Math.max(

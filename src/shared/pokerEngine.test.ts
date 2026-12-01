@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { AVATAR_PRESETS, resolvePlayerAvatar } from './avatarUtils';
 import {
   addPlayerToTable,
   advanceAllInRunoutStep,
@@ -18,6 +19,47 @@ import {
   startNewHand,
   updateTableBlindSettings,
 } from './pokerEngine';
+
+test('bot seats store friend portraits, avoid human defaults and balance repeated requests', () => {
+  const table = createTableState('PORTRAITS');
+  const custom = 'data:image/webp;base64,AAAA';
+  addPlayerToTable(table, { id: 'human', name: '林深', avatar: 'spade' });
+  addPlayerToTable(table, { id: 'upload', name: '牌友', avatar: custom });
+  const humanPortrait = resolvePlayerAvatar('spade', '林深');
+  const saved = AVATAR_PRESETS.find(preset => preset.id !== humanPortrait)!.id;
+  const seen = new Set([humanPortrait]);
+  for (let i = 0; i < 15; i++) {
+    const result = addPlayerToTable(table, { id: `bot-${i}`, name: `陪练${i}`, avatar: saved, isBot: true });
+    assert.ok(result.ok);
+    const assigned = table.players.at(-1)!.avatar!;
+    assert.match(assigned, /^friend-0[1-8]$/);
+    if (i === 0) assert.equal(assigned, saved);
+    if (i < 7) assert.ok(!seen.has(assigned));
+    seen.add(assigned);
+  }
+  const view = sanitizeTableForPlayer(table, 'human');
+  assert.equal(view.players.find(p => p.id === 'upload')!.avatar, custom);
+  const portraits = view.players.map(p => resolvePlayerAvatar(p.avatar, p.name));
+  for (const { id } of AVATAR_PRESETS) {
+    assert.equal(portraits.filter(shown => shown === id).length, 2);
+  }
+  // Rejoining keeps the original seat portrait even when history suggests a different one.
+  addPlayerToTable(table, { id: 'bot-0', name: '陪练0', avatar: humanPortrait, isBot: true });
+  assert.equal(table.players.find(p => p.id === 'bot-0')!.avatar, saved);
+});
+
+test('old bot seats show a stable portrait to every viewer and reserve it for new bot arrivals', () => {
+  const table = createTableState('OLD-PORTRAITS');
+  addPlayerToTable(table, { id: 'old', name: '旧陪练', isBot: true });
+  table.players[0]!.avatar = 'fox';
+  const first = sanitizeTableForPlayer(table, 'a').players[0]!.avatar;
+  assert.match(first!, /^friend-0[1-8]$/);
+  addPlayerToTable(table, { id: 'new', name: '新陪练', avatar: first, isBot: true });
+  const second = sanitizeTableForPlayer(table, 'b');
+  assert.equal(second.players[0]!.avatar, first);
+  assert.notEqual(second.players[1]!.avatar, first);
+  assert.equal(second.players[1]!.avatar, table.players[1]!.avatar);
+});
 
 test('heads-up blinds, turn order, and fold win work cleanly', () => {
   const table = createTableState('ROOM1', 10, 20);

@@ -27,7 +27,7 @@ import {
 import {
   AVATAR_PRESETS,
   MAX_CUSTOM_AVATAR_BYTES,
-  resolveHumanAvatar,
+  resolvePlayerAvatar,
   sanitizeAvatar,
 } from "../shared/avatarUtils";
 import {
@@ -323,7 +323,7 @@ export function PersonalCenterModal({
   if (!open) return null;
 
   const portraitName = draftName.trim() || playerName;
-  const selectedAvatar = resolveHumanAvatar(playerAvatar, portraitName);
+  const selectedAvatar = resolvePlayerAvatar(playerAvatar, portraitName);
   const unlockedSet = new Set<AchievementId>(unlockedIds);
   const activeEquippedId = resolveEquippedAchievement(
     equippedPref,

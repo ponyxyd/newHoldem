@@ -11,7 +11,7 @@ import {
   type EquippedAchievementPref,
   type PlayerAchievementStats,
 } from './achievements';
-import { sanitizeAvatar } from './avatarUtils';
+import { getFriendAvatar, sanitizeAvatar, type FriendAvatarId } from './avatarUtils';
 import type { ClientPlayerView, HandCategory, LeaderboardEntry } from './types';
 
 function sortAchievementsByPrestige(ids: AchievementId[]): AchievementId[] {
@@ -59,7 +59,7 @@ export interface ResolvedPlayerAvatarProfile {
 
 export interface BotClubPreset {
   name: string;
-  avatar: string;
+  avatar: FriendAvatarId;
   achievements: AchievementId[];
   handsPlayed: number;
   handsWon: number;
@@ -98,7 +98,7 @@ const LEVEL_THRESHOLDS: Array<{
 const BOT_CLUB_PRESETS: Record<string, BotClubPreset> = {
   陈默: {
     name: '陈默',
-    avatar: 'spade',
+    avatar: 'friend-01',
     achievements: ['flush_full', 'blind_guardian', 'trips_master', 'first_blood'],
     handsPlayed: 14,
     handsWon: 6,
@@ -109,7 +109,7 @@ const BOT_CLUB_PRESETS: Record<string, BotClubPreset> = {
   },
   林澈: {
     name: '林澈',
-    avatar: 'owl',
+    avatar: 'friend-02',
     achievements: ['bluff_king', 'preflop_bandit', 'split_peace', 'first_blood'],
     handsPlayed: 12,
     handsWon: 5,
@@ -120,7 +120,7 @@ const BOT_CLUB_PRESETS: Record<string, BotClubPreset> = {
   },
   周屿: {
     name: '周屿',
-    avatar: 'fox',
+    avatar: 'friend-03',
     achievements: ['seven_two_legend', 'allin_winner', 'streak_3', 'first_blood'],
     handsPlayed: 19,
     handsWon: 10,
@@ -131,7 +131,7 @@ const BOT_CLUB_PRESETS: Record<string, BotClubPreset> = {
   },
   苏砚: {
     name: '苏砚',
-    avatar: 'crown',
+    avatar: 'friend-04',
     achievements: ['mega_pot', 'aces_cracked', 'trips_master', 'first_blood'],
     handsPlayed: 15,
     handsWon: 7,
@@ -142,7 +142,7 @@ const BOT_CLUB_PRESETS: Record<string, BotClubPreset> = {
   },
   陆沉: {
     name: '陆沉',
-    avatar: 'lion',
+    avatar: 'friend-05',
     achievements: ['pocket_rockets', 'chip_doubler', 'allin_winner', 'first_blood'],
     handsPlayed: 24,
     handsWon: 14,
@@ -153,7 +153,7 @@ const BOT_CLUB_PRESETS: Record<string, BotClubPreset> = {
   },
   沈舟: {
     name: '沈舟',
-    avatar: 'phoenix',
+    avatar: 'friend-06',
     achievements: ['royal_legend', 'high_card_hero', 'iron_regular', 'mega_pot', 'first_blood'],
     handsPlayed: 32,
     handsWon: 19,
@@ -164,7 +164,7 @@ const BOT_CLUB_PRESETS: Record<string, BotClubPreset> = {
   },
   顾言: {
     name: '顾言',
-    avatar: 'spade',
+    avatar: 'friend-07',
     achievements: ['tuition_paid', 'first_blood'],
     handsPlayed: 6,
     handsWon: 2,
@@ -175,7 +175,7 @@ const BOT_CLUB_PRESETS: Record<string, BotClubPreset> = {
   },
   许嘉: {
     name: '许嘉',
-    avatar: 'owl',
+    avatar: 'friend-08',
     achievements: ['bad_beat_survivor', 'bluff_king', 'trips_master', 'first_blood'],
     handsPlayed: 16,
     handsWon: 8,
@@ -422,19 +422,22 @@ export function resolvePlayerAvatarProfile(
   const playerAvatar = sanitizeAvatar(player.avatar);
   const lbAvatar = lbEntry?.avatar ? sanitizeAvatar(lbEntry.avatar) : 'default';
   const fallbackAvatar = fallback?.avatar ? sanitizeAvatar(fallback.avatar) : 'default';
-  const avatar =
+  const botPreset = player.isBot ? getBotClubPreset(cleanName) : null;
+  const preferredAvatar =
     playerAvatar !== 'default'
       ? playerAvatar
       : lbAvatar !== 'default'
         ? lbAvatar
         : fallbackAvatar;
+  const avatar = player.isBot
+    ? getFriendAvatar(cleanName, playerAvatar, lbAvatar, botPreset?.avatar)
+    : preferredAvatar;
 
   const winStreak = Math.max(
     player.winStreak ?? 0,
     lbEntry?.currentWinStreak ?? 0
   );
 
-  const botPreset = player.isBot ? getBotClubPreset(cleanName) : null;
   const handsPlayed = Math.max(
     lbEntry?.handsPlayed ?? 0,
     botPreset?.handsPlayed ?? 0

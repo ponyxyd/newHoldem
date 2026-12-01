@@ -4,6 +4,7 @@ import type {
   EquippedAchievementPref,
 } from './achievements';
 import { evaluateBestHand } from './handEvaluator';
+import { chooseBotAvatar, getFriendAvatar } from './avatarUtils';
 import type {
   AvailableActions,
   Card,
@@ -414,7 +415,9 @@ export function addPlayerToTable(
   if (existing) {
     existing.connected = true;
     existing.name = params.name;
-    if (params.avatar) {
+    if (existing.isBot) {
+      existing.avatar = getFriendAvatar(existing.name, existing.avatar, params.avatar);
+    } else if (params.avatar) {
       existing.avatar = params.avatar;
     }
     if (params.achievements) {
@@ -450,7 +453,7 @@ export function addPlayerToTable(
   const player: TablePlayer = {
     id: params.id,
     name: params.name,
-    avatar: params.avatar ?? 'default',
+    avatar: params.isBot ? chooseBotAvatar(params.name, params.avatar, state.players) : params.avatar ?? 'default',
     achievements: params.achievements ?? [],
     achievementDates: params.achievementDates ?? {},
     equippedAchievement: params.equippedAchievement,
@@ -1341,7 +1344,7 @@ function finalizeHandReplayAndStats(state: TableState, now: number): void {
         return {
           id: p.id,
           name: p.name,
-          avatar: p.avatar,
+          avatar: p.isBot ? getFriendAvatar(p.name, p.avatar) : p.avatar,
           seatIndex: p.seatIndex,
           chipsAfter: p.chips,
           netChange,
@@ -1646,7 +1649,7 @@ export function sanitizeTableForPlayer(state: TableState, viewerId: string): Cli
     return {
       id: p.id,
       name: p.name,
-      avatar: p.avatar,
+      avatar: p.isBot ? getFriendAvatar(p.name, p.avatar) : p.avatar,
       seatIndex: p.seatIndex,
       isBot: p.isBot,
       connected: p.connected,

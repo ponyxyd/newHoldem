@@ -119,7 +119,7 @@ export function SeatNode({
                 onNudgePlayer?.(player.id);
               }}
             >
-              <PlayerAvatar name={player.name} avatar={profile.avatar} isBot={player.isBot} size="xs" rankTier={profile.rankTier}
+              <PlayerAvatar name={player.name} avatar={profile.avatar} size="xs" rankTier={profile.rankTier}
                 showRankAura={!folded} className="seat-node__image" />
             </button>
             {profile.equippedAchievement && (

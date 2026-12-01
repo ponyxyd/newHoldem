@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, X } from 'lucide-react';
-import { AVATAR_PRESETS, isCustomAvatarDataUrl, resolveHumanAvatar, sanitizeAvatar } from '../shared/avatarUtils';
+import { AVATAR_PRESETS, isCustomAvatarDataUrl, resolvePlayerAvatar, sanitizeAvatar } from '../shared/avatarUtils';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface SeatEntryModalProps {
@@ -52,7 +52,7 @@ export function SeatEntryModal({
 
   if (!open) return null;
 
-  const selectedAvatar = resolveHumanAvatar(avatar, name);
+  const selectedAvatar = resolvePlayerAvatar(avatar, name);
   const savedAvatar = sanitizeAvatar(initialAvatar);
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
