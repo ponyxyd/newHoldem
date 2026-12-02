@@ -48,7 +48,7 @@ test('emoji catalog provides rich categorized expressions without duplicates', (
 });
 
 test('voiced presets survive chat sanitization and resolve to bundled clips', () => {
-  assert.equal(QUICK_CHAT_VOICE_LINES.length, 11);
+  assert.equal(QUICK_CHAT_VOICE_LINES.length, 13);
   for (const { id, text } of QUICK_CHAT_VOICE_LINES) {
     assert.equal(sanitizeChatText(text), text);
     assert.equal(getQuickChatVoiceId({ text }), id);

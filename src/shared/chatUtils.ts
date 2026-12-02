@@ -135,9 +135,11 @@ export const QUICK_CHAT_VOICE_LINES = [
   { id: 'champion', text: '你什么冠军？ 👑' },
   { id: 'hurry-up', text: '快点吧阿姨，磨磨蹭蹭的。 ⏳' },
   { id: 'next-game', text: '点了，下一把。 🏳️' },
-  { id: 'apprentice', text: '收徒。 😎' },
-  { id: 'long-run', text: '长期来看我是赚的。 📈' },
-  { id: 'disagree', text: '我不认可。 🙅' },
+  { id: 'super-double', text: '反手一个超级加倍，闷声发大财！ 💰' },
+  { id: 'gambling-legend', text: '赌怪，一代赌怪！ 😎' },
+  { id: 'seventeen-cards', text: '十七张牌你能秒我？ 😏' },
+  { id: 'cappuccino', text: '给阿姨倒一杯卡布奇诺！ ☕' },
+  { id: 'not-a-loss', text: '这波不亏的。 😌' },
 ] as const;
 
 export function getQuickChatVoiceId(message: Pick<ChatMessage, 'text' | 'isBot'>): string | undefined {

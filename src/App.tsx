@@ -45,7 +45,7 @@ const SERVER_BASE_URL = (
   .trim()
   .replace(/\/+$/, "");
 
-const QUICK_CHAT_VOICE_REVISION = 2;
+const QUICK_CHAT_VOICE_REVISION = 4;
 
 function getApiUrl(path: string): string {
   return SERVER_BASE_URL ? `${SERVER_BASE_URL}${path}` : path;
